@@ -362,7 +362,7 @@ function migrateModels(db: Database.Database) {
     // platform, oldModelId, newModelId, newDisplayName, intelligenceRank, monthlyBudget, rpdLimit, contextWindow, sizeLabelPriority(unused)
   ];
   const renameStmt = db.prepare(`
-    UPDATE models
+    UPDATE OR IGNORE models
        SET model_id = ?, display_name = ?, intelligence_rank = ?,
            monthly_token_budget = ?, rpd_limit = COALESCE(?, rpd_limit),
            context_window = COALESCE(?, context_window),
@@ -465,7 +465,7 @@ function migrateModelsV2(db: Database.Database) {
   // GitHub: gpt-5 is in the model catalog but returns "unavailable_model" on free tier
   // inference. Revert to gpt-4o which works. This only runs if the gpt-5 row exists.
   db.prepare(`
-    UPDATE models
+    UPDATE OR IGNORE models
        SET model_id = 'gpt-4o', display_name = 'GPT-4o', intelligence_rank = 5,
            size_label = 'Large', context_window = 8000, monthly_token_budget = '~18M'
      WHERE platform = 'github' AND model_id = 'openai/gpt-5'
@@ -473,7 +473,7 @@ function migrateModelsV2(db: Database.Database) {
 
   // Groq: scout requires the meta-llama/ publisher prefix
   db.prepare(`
-    UPDATE models SET model_id = 'meta-llama/llama-4-scout-17b-16e-instruct'
+    UPDATE OR IGNORE models SET model_id = 'meta-llama/llama-4-scout-17b-16e-instruct'
      WHERE platform = 'groq' AND model_id = 'llama-4-scout-17b-16e-instruct'
   `).run();
 
@@ -590,7 +590,7 @@ function migrateModelsV4(db: Database.Database) {
 
   // 2) Cloudflare: replace Llama 3.1 70B with the current-gen 3.3 70B fp8-fast
   db.prepare(`
-    UPDATE models
+    UPDATE OR IGNORE models
        SET model_id = '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
            display_name = 'Llama 3.3 70B fp8-fast (CF)',
            context_window = 131072
@@ -1017,7 +1017,7 @@ function migrateModelsV11(db: Database.Database) {
   // 1) Rename cerebras qwen3-235b → qwen-3-235b-a22b-instruct-2507 if the
   //    old id still exists on this DB. Safe to re-run because of the WHERE.
   db.prepare(`
-    UPDATE models SET model_id = 'qwen-3-235b-a22b-instruct-2507'
+    UPDATE OR IGNORE models SET model_id = 'qwen-3-235b-a22b-instruct-2507'
      WHERE platform = 'cerebras' AND model_id = 'qwen3-235b'
   `).run();
 
