@@ -61,6 +61,38 @@ keysRouter.get('/', (_req: Request, res: Response) => {
   res.json(keys);
 });
 
+type Db = ReturnType<typeof getDb>;
+type AddKeyOutcome =
+  | { ok: true; created: boolean; id: number; maskedKey: string }
+  | { ok: false; error: string };
+
+// Shared by the single and bulk add endpoints. Keyless providers (Kilo anon)
+// store a sentinel so routing sees the platform as configured; the provider
+// omits the auth header on outgoing calls.
+function addProviderKey(db: Db, platform: (typeof PLATFORMS)[number], key: string | undefined, label: string): AddKeyOutcome {
+  const isKeyless = resolveProvider(platform)?.keyless === true;
+  const rawKey = key?.trim() ?? '';
+  if (!isKeyless && !rawKey) return { ok: false, error: 'key is required' };
+  const keyToStore = isKeyless ? (rawKey || 'no-key') : rawKey;
+
+  // A keyless provider needs only one sentinel row — re-enable an existing one
+  // instead of piling up duplicates each time the user clicks "Add".
+  if (isKeyless) {
+    const existing = db.prepare('SELECT id FROM api_keys WHERE platform = ? LIMIT 1').get(platform) as { id: number } | undefined;
+    if (existing) {
+      db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown' WHERE id = ?").run(existing.id);
+      return { ok: true, created: false, id: existing.id, maskedKey: maskKey(keyToStore) };
+    }
+  }
+
+  const { encrypted, iv, authTag } = encrypt(keyToStore);
+  const result = db.prepare(`
+    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
+    VALUES (?, ?, ?, ?, ?, 'unknown', 1)
+  `).run(platform, label, encrypted, iv, authTag);
+  return { ok: true, created: true, id: Number(result.lastInsertRowid), maskedKey: maskKey(keyToStore) };
+}
+
 // Add a key
 keysRouter.post('/', (req: Request, res: Response) => {
   const parsed = addKeySchema.safeParse(req.body);
@@ -70,51 +102,98 @@ keysRouter.post('/', (req: Request, res: Response) => {
   }
 
   const { platform, label } = parsed.data;
-  const isKeyless = resolveProvider(platform)?.keyless === true;
-  const rawKey = parsed.data.key?.trim() ?? '';
-
-  if (!isKeyless && !rawKey) {
-    res.status(400).json({ error: { message: 'key is required' } });
+  const outcome = addProviderKey(getDb(), platform, parsed.data.key, label ?? '');
+  if (!outcome.ok) {
+    res.status(400).json({ error: { message: outcome.error } });
     return;
   }
 
-  // Keyless providers (Kilo anon) store a sentinel so routing sees the platform
-  // as configured; the provider omits the auth header on outgoing calls.
-  const keyToStore = isKeyless ? (rawKey || 'no-key') : rawKey;
-
-  const db = getDb();
-
-  // A keyless provider needs only one sentinel row — re-enable an existing one
-  // instead of piling up duplicates each time the user clicks "Add".
-  if (isKeyless) {
-    const existing = db.prepare('SELECT id FROM api_keys WHERE platform = ? LIMIT 1').get(platform) as { id: number } | undefined;
-    if (existing) {
-      db.prepare("UPDATE api_keys SET enabled = 1, status = 'unknown' WHERE id = ?").run(existing.id);
-      res.status(200).json({
-        id: existing.id,
-        platform,
-        label: label ?? '',
-        maskedKey: maskKey(keyToStore),
-        status: 'unknown',
-        enabled: true,
-      });
-      return;
-    }
-  }
-
-  const { encrypted, iv, authTag } = encrypt(keyToStore);
-  const result = db.prepare(`
-    INSERT INTO api_keys (platform, label, encrypted_key, iv, auth_tag, status, enabled)
-    VALUES (?, ?, ?, ?, ?, 'unknown', 1)
-  `).run(platform, label ?? '', encrypted, iv, authTag);
-
-  res.status(201).json({
-    id: result.lastInsertRowid,
+  res.status(outcome.created ? 201 : 200).json({
+    id: outcome.id,
     platform,
     label: label ?? '',
-    maskedKey: maskKey(keyToStore),
+    maskedKey: outcome.maskedKey,
     status: 'unknown',
     enabled: true,
+  });
+});
+
+// ── Bulk import ──────────────────────────────────────────────────────────
+// Adds many provider keys in one transaction (one DB write burst, one
+// persistence snapshot). Each item is validated independently and reported
+// back in order; a key already stored for the same platform (compared on the
+// decrypted value) or repeated within the batch is skipped, not duplicated.
+// 'custom' is excluded: it needs a base URL + models (POST /custom).
+const BULK_MAX_ITEMS = 500;
+const bulkItemSchema = z.object({
+  platform: z.string(),
+  key: z.string().max(4096).optional(),
+  label: z.string().max(200).optional(),
+});
+const bulkSchema = z.object({
+  keys: z.array(bulkItemSchema).min(1, 'keys must not be empty').max(BULK_MAX_ITEMS, `at most ${BULK_MAX_ITEMS} keys per import`),
+});
+
+type BulkResult =
+  | { index: number; platform: string; status: 'created'; id: number; maskedKey: string }
+  | { index: number; platform: string; status: 'skipped'; reason: 'duplicate' | 'already_enabled'; maskedKey: string }
+  | { index: number; platform: string; status: 'error'; error: string };
+
+keysRouter.post('/bulk', (req: Request, res: Response) => {
+  const parsed = bulkSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: parsed.error.errors.map(e => e.message).join(', ') } });
+    return;
+  }
+
+  const db = getDb();
+  const bulkPlatforms = PLATFORMS.filter(p => p !== 'custom') as readonly string[];
+
+  // Existing (platform, key) pairs, decrypted once, to skip re-imports.
+  const seen = new Set<string>();
+  for (const row of db.prepare("SELECT platform, encrypted_key, iv, auth_tag FROM api_keys WHERE platform != 'custom'").all() as any[]) {
+    try {
+      seen.add(`${row.platform}:${decrypt(row.encrypted_key, row.iv, row.auth_tag)}`);
+    } catch { /* undecryptable legacy row: cannot dedupe against it */ }
+  }
+
+  const results: BulkResult[] = [];
+  const run = db.transaction(() => {
+    parsed.data.keys.forEach((item, index) => {
+      const platform = item.platform.trim().toLowerCase();
+      if (!bulkPlatforms.includes(platform)) {
+        results.push({ index, platform, status: 'error', error: `unsupported platform '${item.platform}'` });
+        return;
+      }
+      const p = platform as (typeof PLATFORMS)[number];
+      const isKeyless = resolveProvider(p)?.keyless === true;
+      const rawKey = item.key?.trim() ?? '';
+      if (!isKeyless && rawKey) {
+        const fingerprint = `${p}:${rawKey}`;
+        if (seen.has(fingerprint)) {
+          results.push({ index, platform, status: 'skipped', reason: 'duplicate', maskedKey: maskKey(rawKey) });
+          return;
+        }
+        seen.add(fingerprint);
+      }
+      const outcome = addProviderKey(db, p, rawKey, item.label?.trim() ?? '');
+      if (!outcome.ok) {
+        results.push({ index, platform, status: 'error', error: outcome.error });
+      } else if (outcome.created) {
+        results.push({ index, platform, status: 'created', id: outcome.id, maskedKey: outcome.maskedKey });
+      } else {
+        results.push({ index, platform, status: 'skipped', reason: 'already_enabled', maskedKey: outcome.maskedKey });
+      }
+    });
+  });
+  run();
+
+  const count = (s: BulkResult['status']) => results.filter(r => r.status === s).length;
+  res.status(count('created') > 0 ? 201 : 200).json({
+    created: count('created'),
+    skipped: count('skipped'),
+    failed: count('error'),
+    results,
   });
 });
 

@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { PageHeader } from '@/components/page-header'
+import { BulkKeyImportSection } from '@/components/bulk-key-import'
 import type { ApiKey, Platform, ProviderQuotaState } from '../../../shared/types'
 import { Pencil, ExternalLink, Globe } from 'lucide-react'
 import { formatSqliteUtcToLocalTime } from '@/lib/utils'
@@ -789,6 +790,8 @@ export default function KeysPage() {
             <p className="text-destructive text-xs mt-2">{(addKey.error as Error).message}</p>
           )}
         </section>
+
+        <BulkKeyImportSection platforms={PLATFORMS} />
 
         <CustomProviderSection />
 

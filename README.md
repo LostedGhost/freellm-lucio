@@ -95,6 +95,7 @@ Plus a **custom** provider — point at any OpenAI-compatible endpoint (llama.cp
 - **Per-key rate tracking** — RPM, RPD, TPM, and TPD counters per `(platform, model, key)` so the router always picks a key that's under its caps.
 - **Sticky sessions** — Multi-turn conversations keep talking to the same model for 30 minutes to avoid the hallucination spike that comes from mid-conversation model switches.
 - **Encrypted key storage** — API keys are encrypted with AES-256-GCM before hitting SQLite; decryption happens in-memory just before a request.
+- **Bulk key import** — On the Keys page, paste or load a JSON object mapping each provider id to its keys, e.g. `{"groq": ["gsk_…", "gsk_…"], "google": ["AIza…"]}`, and every key is added to that provider's pool in one go (`POST /api/keys/bulk`). The page lists every accepted provider id, its aliases and the expected key shape; a preview masks the keys, and keys already stored are skipped. Plain `provider:key` lines and `.env` files (`GROQ_API_KEY=…`) work too.
 - **Unified API key** — Clients authenticate to your proxy with a single `freellmapi-…` bearer token. You never expose upstream provider keys to your apps.
 - **Dashboard login** — The admin UI and all `/api/*` routes are gated behind an email + password account (scrypt-hashed, session-token auth), set on first run. The `/v1` proxy keeps its own unified-key auth for apps.
 - **Health checks** — Periodic probes mark keys as `healthy`, `rate_limited`, `invalid`, or `error` so the router skips dead ones automatically.

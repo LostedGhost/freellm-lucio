@@ -177,4 +177,71 @@ describe('Keys API', () => {
     const { status } = await request(app, 'PATCH', '/api/keys/99999', { label: 'test' });
     expect(status).toBe(404);
   });
+
+  describe('POST /api/keys/bulk', () => {
+    it('creates several keys and reports each line', async () => {
+      const { status, body } = await request(app, 'POST', '/api/keys/bulk', {
+        keys: [
+          { platform: 'groq', key: 'gsk_bulk_one_123456', label: 'G1' },
+          { platform: 'groq', key: 'gsk_bulk_two_123456' },
+          { platform: 'mistral', key: 'mistral-bulk-key-123456' },
+        ],
+      });
+      expect(status).toBe(201);
+      expect(body).toMatchObject({ created: 3, skipped: 0, failed: 0 });
+      expect(body.results.map((r: any) => r.status)).toEqual(['created', 'created', 'created']);
+      expect(JSON.stringify(body)).not.toContain('gsk_bulk_one_123456');
+
+      const list = await request(app, 'GET', '/api/keys');
+      expect(list.body).toHaveLength(3);
+      expect(list.body.find((k: any) => k.label === 'G1')?.platform).toBe('groq');
+    });
+
+    it('skips keys already stored and repeated within the batch', async () => {
+      await request(app, 'POST', '/api/keys', { platform: 'groq', key: 'gsk_existing_123456' });
+      const { body } = await request(app, 'POST', '/api/keys/bulk', {
+        keys: [
+          { platform: 'groq', key: 'gsk_existing_123456' },
+          { platform: 'groq', key: 'gsk_fresh_1234567' },
+          { platform: 'groq', key: '  gsk_fresh_1234567  ' },
+          { platform: 'mistral', key: 'gsk_existing_123456' },
+        ],
+      });
+      expect(body).toMatchObject({ created: 2, skipped: 2, failed: 0 });
+      expect(body.results[0]).toMatchObject({ status: 'skipped', reason: 'duplicate' });
+      expect(body.results[2]).toMatchObject({ status: 'skipped', reason: 'duplicate' });
+      // Same secret on another platform is a different credential.
+      expect(body.results[3].status).toBe('created');
+    });
+
+    it('reports invalid lines without aborting the valid ones', async () => {
+      const { status, body } = await request(app, 'POST', '/api/keys/bulk', {
+        keys: [
+          { platform: 'nope', key: 'x' },
+          { platform: 'groq', key: '' },
+          { platform: 'custom', key: 'sk-x' },
+          { platform: 'GROQ', key: 'gsk_upper_123456' },
+        ],
+      });
+      expect(status).toBe(201);
+      expect(body).toMatchObject({ created: 1, failed: 3 });
+      expect(body.results[0].error).toMatch(/unsupported platform/);
+      expect(body.results[1].error).toBe('key is required');
+      expect(body.results[3]).toMatchObject({ status: 'created', platform: 'groq' });
+    });
+
+    it('enables keyless providers once', async () => {
+      const { body } = await request(app, 'POST', '/api/keys/bulk', {
+        keys: [{ platform: 'kilo' }, { platform: 'kilo' }],
+      });
+      expect(body.results.map((r: any) => r.status)).toEqual(['created', 'skipped']);
+      expect(body.results[1].reason).toBe('already_enabled');
+    });
+
+    it('rejects an empty or oversized payload', async () => {
+      expect((await request(app, 'POST', '/api/keys/bulk', { keys: [] })).status).toBe(400);
+      const many = Array.from({ length: 501 }, (_, i) => ({ platform: 'groq', key: `gsk_${i}` }));
+      expect((await request(app, 'POST', '/api/keys/bulk', { keys: many })).status).toBe(400);
+    });
+  });
 });
