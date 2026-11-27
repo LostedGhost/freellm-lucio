@@ -207,6 +207,24 @@ SQLite data is stored in the `freellmapi-data` volume at `/app/server/data`. Kee
 
 More Docker operations and examples live in [docker/README.md](./docker/README.md).
 
+### Persistent storage on ephemeral hosts (Render, Neon Postgres)
+
+Hosts such as Render's free tier wipe the local disk on every restart/redeploy, which deletes `server/data/freeapi.db` and with it every provider, key, profile and setting. Set `DATABASE_URL` to a PostgreSQL database (e.g. [Neon](https://neon.tech)) to make that state durable:
+
+- **On boot**, the latest snapshot is downloaded from Postgres and restored as the local SQLite DB *before* it is opened (Postgres is the source of truth).
+- **At runtime**, every successful dashboard write (`POST`/`PUT`/`PATCH`/`DELETE` on `/api/*`) triggers a debounced snapshot upload (~2 s); a periodic check (default 60 s) and a flush on `SIGTERM` catch anything else.
+- SQLite remains the runtime engine; Postgres only stores a gzip'd snapshot in the table `freellm_sqlite_snapshots` (created automatically).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | _(unset = disabled)_ | Postgres connection string, e.g. Neon's `postgresql://…/freellm?sslmode=require` |
+| `ENCRYPTION_KEY` | — | **Required and must never change**: stored provider keys are encrypted with it |
+| `PERSIST_SYNC_INTERVAL_SECONDS` | `60` | Periodic change check (`0` disables it; write-triggered sync still runs) |
+| `PERSIST_EXCLUDE_TABLES` | `rate_limit_usage,rate_limit_cooldowns,provider_quota_observations,requests` | Tables emptied in the snapshot. Set to `rate_limit_usage,rate_limit_cooldowns,provider_quota_observations` to also keep the analytics request log |
+| `PERSIST_SNAPSHOT_ID` | `default` | Snapshot name, to host several instances on one database |
+
+Changes made in the last ~2 seconds before a hard crash (no `SIGTERM`) can be lost; run a single instance per snapshot ID.
+
 ## Desktop app
 
 A native menu-bar app lives in [`desktop/`](./desktop): the entire router +

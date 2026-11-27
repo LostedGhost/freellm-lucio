@@ -1,6 +1,7 @@
 import './env.js';
 import { createApp } from './app.js';
-import { initDb, getSetting } from './db/index.js';
+import { initDb, getSetting, DB_PATH } from './db/index.js';
+import { restoreSnapshotFromPostgres, startPostgresSync } from './db/neon-persistence.js';
 import { startHealthChecker } from './services/health.js';
 import { applyProxyUrl, applyProxyEnabled, applyProxyBypass } from './lib/proxy.js';
 import { startCatalogSync } from './services/catalog-sync.js';
@@ -17,7 +18,11 @@ async function main() {
   // listener) can't take the proxy down. Genuine bugs still exit 1.
   installProcessSafetyNet();
 
+  // Ephemeral hosts (Render…): pull the persisted DB from Postgres/Neon before
+  // opening it. No-op when DATABASE_URL is unset.
+  await restoreSnapshotFromPostgres(DB_PATH);
   initDb();
+  startPostgresSync();
 
   // Load the persisted proxy settings from the DB (env var wins if set).
   // Must happen after initDb so the settings table is ready.

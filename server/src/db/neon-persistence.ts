@@ -1,0 +1,226 @@
+/**
+ * Durable persistence of the local SQLite database in a remote PostgreSQL
+ * (Neon) instance, for hosts with an ephemeral filesystem (Render free tier,
+ * Heroku-like dynos, …) where `server/data/freeapi.db` is wiped on every
+ * restart / redeploy.
+ *
+ * Design: SQLite stays the runtime engine (the whole codebase uses the
+ * synchronous better-sqlite3 API). PostgreSQL only stores a gzip'd snapshot of
+ * the database:
+ *   - boot     → `restoreSnapshotFromPostgres()` writes the latest snapshot to
+ *                the local DB path BEFORE `initDb()` opens it;
+ *   - runtime  → `startPostgresSync()` uploads a new snapshot whenever the DB
+ *                changed (periodic check + debounced trigger after dashboard
+ *                writes), and flushes once more on SIGTERM / SIGINT.
+ *
+ * Volatile, high-churn tables (rate-limit windows, raw quota observations,
+ * request log by default) are emptied in the snapshot copy to keep it small;
+ * configure with PERSIST_EXCLUDE_TABLES.
+ *
+ * Enabled only when DATABASE_URL is set; otherwise every function is a no-op.
+ */
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import zlib from 'zlib';
+import Database from 'better-sqlite3';
+import pg from 'pg';
+import { getDb } from './index.js';
+
+const SNAPSHOT_TABLE = 'freellm_sqlite_snapshots';
+const DEFAULT_EXCLUDED_TABLES = [
+  'rate_limit_usage',
+  'rate_limit_cooldowns',
+  'provider_quota_observations',
+  'requests',
+];
+
+let pool: pg.Pool | null = null;
+let snapshotId = 'default';
+let lastUploadedHash: string | null = null;
+let lastChangeCount = -1;
+let syncInFlight: Promise<void> | null = null;
+let debounceTimer: NodeJS.Timeout | null = null;
+let intervalTimer: NodeJS.Timeout | null = null;
+
+export function isPostgresPersistenceEnabled(): boolean {
+  return Boolean(process.env.DATABASE_URL);
+}
+
+function getPool(): pg.Pool {
+  if (!pool) {
+    // TLS is configured explicitly (verified certificate) instead of through
+    // the URL's sslmode, whose meaning changes in the next pg major version.
+    const url = new URL(process.env.DATABASE_URL!);
+    const sslDisabled = url.searchParams.get('sslmode') === 'disable';
+    url.searchParams.delete('sslmode');
+    pool = new pg.Pool({
+      connectionString: url.toString(),
+      ssl: sslDisabled ? false : { rejectUnauthorized: true },
+      max: 2,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 15_000,
+    });
+    // An idle-client error (Neon scaling to zero, network blip) must not crash
+    // the process; the next query simply reconnects.
+    pool.on('error', (err) => console.warn('[persist] idle Postgres client error:', err.message));
+  }
+  return pool;
+}
+
+async function ensureSchema(): Promise<void> {
+  await getPool().query(`
+    CREATE TABLE IF NOT EXISTS ${SNAPSHOT_TABLE} (
+      id          TEXT PRIMARY KEY,
+      data        BYTEA NOT NULL,
+      sha256      TEXT NOT NULL,
+      size_bytes  INTEGER NOT NULL,
+      updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+}
+
+function excludedTables(): string[] {
+  const raw = process.env.PERSIST_EXCLUDE_TABLES;
+  if (raw === undefined) return DEFAULT_EXCLUDED_TABLES;
+  return raw.split(',').map(t => t.trim()).filter(Boolean);
+}
+
+/**
+ * Restore the latest snapshot to `dbPath`. Must run before `initDb()`.
+ * Returns true when a snapshot was restored. Postgres is the source of truth:
+ * an existing local file is replaced. When no snapshot exists yet, the local
+ * file (if any) is kept and will be uploaded by the first sync.
+ */
+export async function restoreSnapshotFromPostgres(dbPath: string): Promise<boolean> {
+  if (!isPostgresPersistenceEnabled()) return false;
+  snapshotId = process.env.PERSIST_SNAPSHOT_ID || 'default';
+
+  await ensureSchema();
+  const { rows } = await getPool().query<{ data: Buffer; sha256: string; updated_at: Date }>(
+    `SELECT data, sha256, updated_at FROM ${SNAPSHOT_TABLE} WHERE id = $1`,
+    [snapshotId],
+  );
+  if (rows.length === 0) {
+    console.log(`[persist] No snapshot "${snapshotId}" in Postgres yet — starting from local state.`);
+    return false;
+  }
+
+  const raw = zlib.gunzipSync(rows[0].data);
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  // Stale WAL/SHM files from a previous local DB would be replayed onto the
+  // restored file and corrupt it.
+  for (const suffix of ['-wal', '-shm']) fs.rmSync(dbPath + suffix, { force: true });
+  fs.writeFileSync(dbPath, raw);
+  lastUploadedHash = rows[0].sha256;
+  console.log(
+    `[persist] Restored snapshot "${snapshotId}" from Postgres ` +
+    `(${raw.length} bytes, saved ${rows[0].updated_at.toISOString()}).`,
+  );
+  return true;
+}
+
+/** Build a compact, gzip'd copy of the live DB without the volatile tables. */
+export function buildSnapshot(db: Database.Database): { data: Buffer; sha256: string; rawSize: number } {
+  const image = db.serialize();
+  // A file DB runs in WAL mode (header bytes 18/19 = 2) and an in-memory
+  // deserialized copy cannot open a WAL: flip the copy's header back to the
+  // legacy rollback-journal format (1). The live DB is not affected.
+  image[18] = 1;
+  image[19] = 1;
+  const copy = new Database(image);
+  try {
+    copy.pragma('foreign_keys = OFF');
+    const existing = new Set(
+      (copy.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[])
+        .map(r => r.name),
+    );
+    for (const table of excludedTables()) {
+      if (existing.has(table)) copy.prepare(`DELETE FROM "${table.replace(/"/g, '""')}"`).run();
+    }
+    copy.exec('VACUUM');
+    const raw = copy.serialize();
+    // Hash the uncompressed bytes: gzip output can vary, content cannot.
+    const sha256 = crypto.createHash('sha256').update(raw).digest('hex');
+    return { data: zlib.gzipSync(raw, { level: 9 }), sha256, rawSize: raw.length };
+  } finally {
+    copy.close();
+  }
+}
+
+/** Upload a snapshot if the DB content changed since the last upload. */
+export async function syncSnapshotToPostgres(opts: { force?: boolean } = {}): Promise<void> {
+  if (!isPostgresPersistenceEnabled()) return;
+  if (syncInFlight) {
+    // Chain behind the running upload so a write made during it is not lost.
+    await syncInFlight;
+  }
+  syncInFlight = (async () => {
+    const db = getDb();
+    const { changes } = db.prepare('SELECT total_changes() AS changes').get() as { changes: number };
+    if (!opts.force && changes === lastChangeCount) return;
+
+    const snap = buildSnapshot(db);
+    lastChangeCount = changes;
+    if (snap.sha256 === lastUploadedHash) return;
+
+    await getPool().query(
+      `INSERT INTO ${SNAPSHOT_TABLE} (id, data, sha256, size_bytes, updated_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (id) DO UPDATE
+         SET data = EXCLUDED.data, sha256 = EXCLUDED.sha256,
+             size_bytes = EXCLUDED.size_bytes, updated_at = now()`,
+      [snapshotId, snap.data, snap.sha256, snap.data.length],
+    );
+    lastUploadedHash = snap.sha256;
+    console.log(`[persist] Snapshot saved to Postgres (${snap.rawSize} → ${snap.data.length} bytes gzip).`);
+  })();
+  try {
+    await syncInFlight;
+  } catch (err) {
+    console.warn('[persist] Snapshot upload failed (will retry):', (err as Error).message);
+  } finally {
+    syncInFlight = null;
+  }
+}
+
+/** Debounced sync — call after any state-changing request. */
+export function scheduleSnapshotSync(delayMs = 2_000): void {
+  if (!isPostgresPersistenceEnabled()) return;
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    void syncSnapshotToPostgres();
+  }, delayMs);
+  debounceTimer.unref();
+}
+
+/**
+ * Start background syncing: a periodic safety-net check plus a final flush on
+ * shutdown (Render sends SIGTERM before stopping/redeploying an instance).
+ */
+export function startPostgresSync(): void {
+  if (!isPostgresPersistenceEnabled()) return;
+  const intervalSec = Number(process.env.PERSIST_SYNC_INTERVAL_SECONDS ?? 60);
+  if (intervalSec > 0) {
+    intervalTimer = setInterval(() => void syncSnapshotToPostgres(), intervalSec * 1000);
+    intervalTimer.unref();
+  }
+  // First sync uploads a pre-existing local DB when Postgres had no snapshot.
+  void syncSnapshotToPostgres();
+
+  let shuttingDown = false;
+  const flushAndExit = (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[persist] ${signal} received — flushing snapshot to Postgres…`);
+    const hardExit = setTimeout(() => process.exit(0), 10_000);
+    hardExit.unref();
+    syncSnapshotToPostgres()
+      .finally(() => pool?.end().catch(() => undefined))
+      .finally(() => process.exit(0));
+  };
+  process.once('SIGTERM', flushAndExit);
+  process.once('SIGINT', flushAndExit);
+  console.log(`[persist] Postgres persistence enabled (snapshot "${snapshotId}", check every ${intervalSec}s).`);
+}

@@ -20,6 +20,7 @@ import { authRouter } from './routes/auth.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { createProxyRateLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { scheduleSnapshotSync } from './db/neon-persistence.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -58,6 +59,18 @@ export function createApp() {
   // prompts + tool schemas + repo context; 1mb cut their sessions off
   // mid-conversation with an opaque 413. (#200)
   app.use(express.json({ limit: '10mb' }));
+
+  // Durable persistence (DATABASE_URL set): any successful state-changing
+  // dashboard call (new provider/key, settings, fallback order, …) triggers a
+  // debounced snapshot upload to Postgres. No-op otherwise.
+  app.use('/api', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      res.on('finish', () => {
+        if (res.statusCode < 400) scheduleSnapshotSync();
+      });
+    }
+    next();
+  });
 
   // Dashboard auth (#35): /api/auth/{status,setup,login} bootstrap without a
   // session; everything else under /api/* requires a logged-in dashboard user.
