@@ -6,9 +6,22 @@ Contributors are very welcome. This project is a local-first aggregator for free
 
 ```bash
 npm install
-npm run dev      # server on :3001, dashboard on :5173, both with HMR
-npm test         # server vitest; also runs client tests if present
-npm run build    # compile server and dashboard
+npm run dev             # server on :3001, dashboard on :5173, both with HMR
+npm run db:migration:up # apply all the migrations to your local database
+npm test                # server vitest; also runs client tests if present
+npm run build           # compile server and dashboard
+```
+
+For a repeatable local setup, run the bootstrap script for your shell. It only
+installs dependencies when `package-lock.json` has changed and creates `.env`
+when it is absent:
+
+```powershell
+.\scripts\dev-bootstrap.ps1
+```
+
+```bash
+./scripts/dev-bootstrap.sh
 ```
 
 Every PR should:
@@ -17,6 +30,61 @@ Every PR should:
 - Match the `.editorconfig` and tsconfig defaults already in the repo.
 - Stay scoped to one change. Smaller PRs get reviewed and merged faster.
 - Avoid adding paid or card-gated services. This catalog only lists tiers that are genuinely free to start using without a credit card.
+
+## Database migrations
+
+Schema changes must use file-per-migration files under
+`server/src/db/migrations/`. Do not edit previously applied migration files.
+
+Control database migrations with ([db/README.md](server/src/db/README.md)):
+
+```bash
+npm run db:migration:create --name=add_embedding_index
+npm run db:migration:up
+npm run db:migration:down
+```
+
+## Translations
+
+The dashboard ships 60 locales. `en.json` is the source of truth and every other file mirrors
+its keys, so run `npm run check:i18n` from `client/` before opening a PR. See
+[docs/TRANSLATION.md](docs/TRANSLATION.md) for the full rules and the settled Chinese
+terminology.
+
+## Commit checklist hook
+
+Optional, and off by default. If you use [Claude Code](https://claude.com/claude-code), the repo
+ships a hook that reads this file and reminds the agent to check its diff against the rules above
+before it runs `git commit` or `git push`. It reminds; it does not block.
+
+See what it would say without enabling anything:
+
+```bash
+node .claude/hooks/contributing-check.mjs --preview
+```
+
+To turn it on, add this to your own `.claude/settings.local.json` — nothing is wired up for you:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/contributing-check.mjs\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+This file is parsed when the hook fires, so editing the rules above changes what the agent is told
+with no regeneration step.
 
 ## AI and LLM-assisted contributions
 

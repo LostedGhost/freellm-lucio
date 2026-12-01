@@ -1,7 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import Database from 'better-sqlite3';
 import { initDb } from '../../db/index.js';
-import { migrateDbSchema } from '../../db/migrations.js';
 
 /**
  * All migrations must be idempotent: running initDb twice on the same
@@ -194,6 +192,15 @@ describe('Migration idempotency', () => {
     ]);
   });
 
+  it('removes the retired GitHub Models provider (#1557)', () => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    const db = initDb(':memory:');
+
+    for (const table of ['models', 'embedding_models', 'api_keys']) {
+      expect((db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE platform = 'github'`).get() as { n: number }).n).toBe(0);
+    }
+  });
+
   it('V14: cerebras deprecation disables qwen-3-235b and llama3.1-8b but keeps gpt-oss-120b enabled', () => {
     process.env.ENCRYPTION_KEY = '0'.repeat(64);
     const db = initDb(':memory:');
@@ -299,34 +306,5 @@ describe('Migration idempotency', () => {
 
     const missing = platforms.filter(p => !hasProvider(p));
     expect(missing).toEqual([]);
-  });
-
-  // Regression: the live catalog (catalog-sync) can hold BOTH the old and the
-  // new id of a model a legacy migration renames. Those migrations run on
-  // every boot, so the rename hit UNIQUE(platform, model_id) and the server
-  // could no longer start (seen on Render after restoring a persisted DB).
-  it('re-running migrations survives a catalog holding both old and renamed model ids', () => {
-    process.env.ENCRYPTION_KEY = '0'.repeat(64);
-    const db = initDb(':memory:');
-    const insert = db.prepare(`
-      INSERT OR IGNORE INTO models (platform, model_id, display_name, intelligence_rank, speed_rank)
-      VALUES (?, ?, ?, 10, 10)
-    `);
-    const pairs: Array<[string, string, string]> = [
-      ['cloudflare', '@cf/meta/llama-3.1-70b-instruct', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'],
-      ['github', 'openai/gpt-5', 'gpt-4o'],
-      ['groq', 'llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct'],
-      ['cerebras', 'qwen3-235b', 'qwen-3-235b-a22b-instruct-2507'],
-    ];
-    for (const [platform, oldId, newId] of pairs) {
-      insert.run(platform, oldId, oldId);
-      insert.run(platform, newId, newId);
-    }
-
-    expect(() => migrateDbSchema(db)).not.toThrow();
-    for (const [platform, , newId] of pairs) {
-      const row = db.prepare('SELECT COUNT(*) AS c FROM models WHERE platform = ? AND model_id = ?').get(platform, newId) as { c: number };
-      expect(row.c).toBe(1);
-    }
   });
 });

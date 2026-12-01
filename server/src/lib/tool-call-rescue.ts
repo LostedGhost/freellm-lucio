@@ -25,6 +25,14 @@
  *  4. Bare or ```json-fenced single JSON object: {"name": KNOWN, "arguments": {...}}
  *     (only rescued when "name" matches a requested tool — bare JSON is a
  *     legitimate answer shape, so this one is strictly schema-gated)
+ *  5. Dots XML: <dots_function_call><invoke name="NAME">
+ *     <parameter name="k">v</parameter></invoke></dots_function_call>
+ *     (parameter values: JSON numbers/booleans/arrays/objects get that type,
+ *     everything else is a string)
+ *  6. Claude-style XML, same body as dots under a <function_calls> wrapper:
+ *     <function_calls><invoke name="NAME"><parameter name="k">v</parameter>
+ *     </invoke></function_calls> (#2117: models answering Claude Code's
+ *     prompt copy this shape as text)
  */
 
 export interface RescuedToolCall {
@@ -49,6 +57,8 @@ const DIALECT_MARKERS = [
   '<|tool_call_begin|>',
   '<tool_call>',
   '<function=',
+  '<dots_function_call>',
+  '<function_calls>',
 ] as const;
 
 /** Does the (trimmed) text start with a known dialect marker? */
@@ -72,6 +82,55 @@ export function couldBecomeDialectMarker(text: string): boolean {
 /** Anywhere-in-text detection for the non-streaming path. */
 export function containsDialectMarker(text: string): boolean {
   return DIALECT_MARKERS.some(m => text.includes(m));
+}
+
+/**
+ * Streaming hold-window helpers for dialect 4 (#2117): an answer that opens
+ * with `{` or a ```json fence may be a whole tool call written as JSON, which
+ * rescueInlineToolCalls only recognises once the full text is known. Callers
+ * use these only for tool-carrying requests, since they hold the whole answer.
+ */
+const JSON_FENCE_HEAD = /^```(?:json)?\s*/;
+
+export function startsWithJsonToolCallShape(text: string): boolean {
+  const t = text.trimStart();
+  if (t.startsWith('{')) return true;
+  const fence = JSON_FENCE_HEAD.exec(t);
+  return fence !== null && t[fence[0].length] === '{';
+}
+
+export function couldBecomeJsonToolCallShape(text: string): boolean {
+  const t = text.trimStart();
+  if (t.length === 0) return true;
+  if ('```json'.startsWith(t)) return true;
+  const fence = JSON_FENCE_HEAD.exec(t);
+  return fence !== null && fence[0].length === t.length;
+}
+
+/**
+ * Where the first dialect marker starts in `text`, or -1. Lets a stream that
+ * already sent prose ("I'll create the file now.") still hold and rescue a
+ * tool call that comes after it, instead of sending it to the client as text.
+ */
+export function indexOfDialectMarker(text: string): number {
+  let first = -1;
+  for (const m of DIALECT_MARKERS) {
+    const at = text.indexOf(m);
+    if (at !== -1 && (first === -1 || at < first)) first = at;
+  }
+  return first;
+}
+
+/**
+ * Length of the longest tail of `text` that is the start of a dialect marker
+ * (e.g. "<tool_" at the end of a chunk). A stream holds this tail back until
+ * the next chunk shows whether a marker follows.
+ */
+export function partialDialectMarkerTail(text: string): number {
+  const from = text.lastIndexOf('<');
+  if (from === -1) return 0;
+  const tail = text.slice(from);
+  return DIALECT_MARKERS.some(m => m.length > tail.length && m.startsWith(tail)) ? tail.length : 0;
 }
 
 /**
@@ -104,8 +163,11 @@ function extractBalancedJson(text: string, from: number): { json: string; end: n
   return null;
 }
 
+// An empty set means the request declared no tools, so NOTHING is callable.
+// This used to read `toolNames.size === 0 || …`, which inverted that: a turn
+// with no tools opened the gate for every name the dialect parsers found.
 const isKnownTool = (name: string, toolNames: Set<string>): boolean =>
-  toolNames.size === 0 || toolNames.has(name);
+  toolNames.has(name);
 
 /** Parse `{"name": ..., "arguments"|"parameters": ...}` into a call. */
 function callFromNamedJson(json: string, toolNames: Set<string>): RescuedToolCall | null {
@@ -204,6 +266,72 @@ function parseXmlDialect(text: string, toolNames: Set<string>): { calls: Rescued
 }
 
 /**
+ * Dialect 5: Dots XML.
+ *   <dots_function_call>
+ *     <invoke name="NAME"><parameter name="k">v</parameter></invoke>
+ *   </dots_function_call>
+ * Each invoke is one call; parameter values go through dotsParamValue. The
+ * arguments field is the JSON object, same shape as the other dialects.
+ */
+/**
+ * A dots <parameter> body is plain text. Drop only the line breaks the model
+ * puts next to the tags (the value's own spaces matter: Edit's old_string is
+ * matched exactly), then give JSON-looking values their JSON type so tools
+ * that take numbers, booleans, arrays or objects (Read offset/limit, Edit
+ * replace_all, TodoWrite todos) get them in that type. The tool schemas are
+ * not available here, so anything else stays a string.
+ */
+function dotsParamValue(raw: string): unknown {
+  const value = raw.replace(/^[ \t]*\r?\n/, '').replace(/\r?\n[ \t]*$/, '');
+  const t = value.trim();
+  if (t === 'true') return true;
+  if (t === 'false') return false;
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(t)) return Number(t);
+  if ((t.startsWith('[') && t.endsWith(']')) || (t.startsWith('{') && t.endsWith('}'))) {
+    try { return JSON.parse(t); } catch { /* not JSON: keep the text */ }
+  }
+  return value;
+}
+
+function parseDotsDialect(text: string, toolNames: Set<string>, tag: 'dots_function_call' | 'function_calls' = 'dots_function_call'): { calls: RescuedToolCall[] | null; cleanText: string } {
+  const calls: RescuedToolCall[] = [];
+  let parsedAll = true;
+  const blockRe = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'g');
+  const spans: Array<{ from: number; to: number }> = [];
+  let block: RegExpExecArray | null;
+  while ((block = blockRe.exec(text)) !== null) {
+    spans.push({ from: block.index, to: block.index + block[0].length });
+    const invokeRe = /<invoke\s+name\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\s*>([\s\S]*?)<\/invoke>/g;
+    let inv: RegExpExecArray | null;
+    let sawInvoke = false;
+    while ((inv = invokeRe.exec(block[1])) !== null) {
+      sawInvoke = true;
+      const name = inv[1] ?? inv[2] ?? inv[3];
+      const args: Record<string, unknown> = {};
+      const paramRe = /<parameter\s+name\s*=\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\s*>([\s\S]*?)<\/parameter>/g;
+      let p: RegExpExecArray | null;
+      while ((p = paramRe.exec(inv[4] ?? '')) !== null) {
+        const key = p[1] ?? p[2] ?? p[3];
+        if (!key) { parsedAll = false; continue; }
+        args[key] = dotsParamValue(p[4] ?? '');
+      }
+      if (name && isKnownTool(name, toolNames)) calls.push({ name, arguments: JSON.stringify(args) });
+      else parsedAll = false;
+    }
+    if (!sawInvoke) parsedAll = false;
+  }
+  let clean = text;
+  for (const s of [...spans].reverse()) clean = clean.slice(0, s.from) + clean.slice(s.to);
+  // An opening tag with no close (truncated stream) is detected-but-broken.
+  const openTag = `<${tag}>`;
+  if (clean.includes(openTag)) {
+    parsedAll = false;
+    clean = clean.slice(0, clean.indexOf(openTag));
+  }
+  return { calls: parsedAll && calls.length > 0 ? calls : null, cleanText: clean.trim() };
+}
+
+/**
  * Rescue inline tool-call dialects out of an assistant text answer.
  *
  * @param text       the assistant message content
@@ -224,6 +352,14 @@ export function rescueInlineToolCalls(text: string, toolNames: Set<string>): Res
   }
   if (text.includes('<tool_call>')) {
     const { calls, cleanText } = parseXmlDialect(text, toolNames);
+    return { detected: true, calls, cleanText };
+  }
+  if (text.includes('<dots_function_call>')) {
+    const { calls, cleanText } = parseDotsDialect(text, toolNames);
+    return { detected: true, calls, cleanText };
+  }
+  if (text.includes('<function_calls>')) {
+    const { calls, cleanText } = parseDotsDialect(text, toolNames, 'function_calls');
     return { detected: true, calls, cleanText };
   }
 

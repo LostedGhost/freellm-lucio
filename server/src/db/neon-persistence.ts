@@ -5,13 +5,18 @@
  * restart / redeploy.
  *
  * Design: SQLite stays the runtime engine (the whole codebase uses the
- * synchronous better-sqlite3 API). PostgreSQL only stores a gzip'd snapshot of
- * the database:
+ * synchronous Db API). PostgreSQL only stores a gzip'd snapshot of the
+ * database:
  *   - boot     → `restoreSnapshotFromPostgres()` writes the latest snapshot to
- *                the local DB path BEFORE `initDb()` opens it;
+ *                the local DB path BEFORE `initDb()` opens it (and migrates it);
  *   - runtime  → `startPostgresSync()` uploads a new snapshot whenever the DB
  *                changed (periodic check + debounced trigger after dashboard
- *                writes), and flushes once more on SIGTERM / SIGINT.
+ *                writes);
+ *   - shutdown → `flushSnapshotToPostgres()` is awaited by the graceful
+ *                shutdown (lib/graceful-shutdown.ts) before the DB is closed.
+ *
+ * Complements lib/db-backup.ts (file / HTTP / Hugging Face targets), which has
+ * no PostgreSQL target.
  *
  * Volatile, high-churn tables (rate-limit windows, raw quota observations,
  * request log by default) are emptied in the snapshot copy to keep it small;
@@ -23,16 +28,29 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
-import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
 import pg from 'pg';
 import { getDb } from './index.js';
+import type { Db } from './types.js';
+
+// Loaded lazily, like db/index.ts does: the Android/Termux build runs on
+// node:sqlite without better-sqlite3, and never enables this module anyway.
+const runtimeRequire = createRequire(import.meta.url);
+type RawSqlite = Db & { serialize(): Buffer; close(): void };
+type SqliteCtor = new (source: Buffer) => RawSqlite;
 
 const SNAPSHOT_TABLE = 'freellm_sqlite_snapshots';
+// High-churn logs / caches / rate windows: rebuilt at runtime, not worth
+// persisting. Tables absent from a given schema version are simply skipped.
 const DEFAULT_EXCLUDED_TABLES = [
   'rate_limit_usage',
   'rate_limit_cooldowns',
   'provider_quota_observations',
   'requests',
+  'request_attempts',
+  'server_logs',
+  'response_cache',
+  'idempotency_claims',
 ];
 
 let pool: pg.Pool | null = null;
@@ -42,6 +60,7 @@ let lastChangeCount = -1;
 let syncInFlight: Promise<void> | null = null;
 let debounceTimer: NodeJS.Timeout | null = null;
 let intervalTimer: NodeJS.Timeout | null = null;
+let started = false;
 
 export function isPostgresPersistenceEnabled(): boolean {
   return Boolean(process.env.DATABASE_URL);
@@ -121,14 +140,19 @@ export async function restoreSnapshotFromPostgres(dbPath: string): Promise<boole
 }
 
 /** Build a compact, gzip'd copy of the live DB without the volatile tables. */
-export function buildSnapshot(db: Database.Database): { data: Buffer; sha256: string; rawSize: number } {
-  const image = db.serialize();
+export function buildSnapshot(db: Db): { data: Buffer; sha256: string; rawSize: number } {
+  const live = db as Partial<RawSqlite>;
+  if (typeof live.serialize !== 'function') {
+    throw new Error('the active SQLite driver cannot serialize the database (better-sqlite3 required)');
+  }
+  const image = live.serialize();
   // A file DB runs in WAL mode (header bytes 18/19 = 2) and an in-memory
   // deserialized copy cannot open a WAL: flip the copy's header back to the
   // legacy rollback-journal format (1). The live DB is not affected.
   image[18] = 1;
   image[19] = 1;
-  const copy = new Database(image);
+  const Sqlite = runtimeRequire('better-sqlite3') as SqliteCtor;
+  const copy = new Sqlite(image);
   try {
     copy.pragma('foreign_keys = OFF');
     const existing = new Set(
@@ -196,11 +220,12 @@ export function scheduleSnapshotSync(delayMs = 2_000): void {
 }
 
 /**
- * Start background syncing: a periodic safety-net check plus a final flush on
- * shutdown (Render sends SIGTERM before stopping/redeploying an instance).
+ * Start background syncing: a periodic safety-net check. The final flush on
+ * shutdown is `flushSnapshotToPostgres()`, awaited by the graceful shutdown.
  */
 export function startPostgresSync(): void {
   if (!isPostgresPersistenceEnabled()) return;
+  started = true;
   const intervalSec = Number(process.env.PERSIST_SYNC_INTERVAL_SECONDS ?? 60);
   if (intervalSec > 0) {
     intervalTimer = setInterval(() => void syncSnapshotToPostgres(), intervalSec * 1000);
@@ -208,19 +233,19 @@ export function startPostgresSync(): void {
   }
   // First sync uploads a pre-existing local DB when Postgres had no snapshot.
   void syncSnapshotToPostgres();
-
-  let shuttingDown = false;
-  const flushAndExit = (signal: NodeJS.Signals) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`[persist] ${signal} received — flushing snapshot to Postgres…`);
-    const hardExit = setTimeout(() => process.exit(0), 10_000);
-    hardExit.unref();
-    syncSnapshotToPostgres()
-      .finally(() => pool?.end().catch(() => undefined))
-      .finally(() => process.exit(0));
-  };
-  process.once('SIGTERM', flushAndExit);
-  process.once('SIGINT', flushAndExit);
   console.log(`[persist] Postgres persistence enabled (snapshot "${snapshotId}", check every ${intervalSec}s).`);
+}
+
+/**
+ * Final upload before the process exits (Render sends SIGTERM before stopping
+ * or redeploying an instance). Never throws; closes the Postgres pool.
+ */
+export async function flushSnapshotToPostgres(): Promise<void> {
+  if (!isPostgresPersistenceEnabled() || !started) return;
+  if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+  if (intervalTimer) { clearInterval(intervalTimer); intervalTimer = null; }
+  console.log('[persist] Shutting down — flushing snapshot to Postgres…');
+  await syncSnapshotToPostgres();
+  await pool?.end().catch(() => undefined);
+  pool = null;
 }

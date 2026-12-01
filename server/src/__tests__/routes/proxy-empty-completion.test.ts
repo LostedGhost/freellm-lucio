@@ -23,7 +23,8 @@ const { encrypt } = await import('../../lib/crypto.js');
 const { setRoutingStrategy } = await import('../../services/router.js');
 
 async function post(app: Express, path: string, body: any, key: string) {
-  const server = app.listen(0);
+  const server = app.listen(0, '127.0.0.1');
+  if (!server.listening) await new Promise<void>(resolve => server.once('listening', () => resolve()));
   const addr = server.address() as any;
   const res = await fetch(`http://127.0.0.1:${addr.port}${path}`, {
     method: 'POST',
@@ -156,6 +157,7 @@ describe('Empty-completion failover', () => {
     // at stream open was misclassified as mid-stream → returned to the client
     // with no failover and no cooldown (observed as 17 consecutive 503s to
     // the same model). With lazy headers it must take the retry path.
+    // eslint-disable-next-line require-yield -- mock stream that errors at open, no frames.
     async function* failsAtOpen(): AsyncGenerator<any> {
       throw new Error('OpenRouter API error 503: Provider returned error');
     }
@@ -183,6 +185,51 @@ describe('Empty-completion failover', () => {
     const { headers } = await post(app, '/v1/chat/completions', { messages: [{ role: 'user', content: 'hi' }] }, key);
 
     expect(headers.get('x-request-id')).toMatch(/\S+/);
+  });
+
+  const QUOTA_NOTICE = 'Sorry, to prevent abuse of free resources, accounts that have not been recharged can only try 10 times.';
+  const QUOTA_RESULT = {
+    choices: [{ message: { role: 'assistant', content: QUOTA_NOTICE } }],
+    usage: { prompt_tokens: 10, completion_tokens: 0, total_tokens: 10 },
+  };
+
+  it('/v1/chat/completions (non-stream): an in-band relay quota notice fails over', async () => {
+    chatCompletion
+      .mockResolvedValueOnce(QUOTA_RESULT)
+      .mockResolvedValueOnce(GOOD_RESULT);
+
+    const { status, body } = await post(app, '/v1/chat/completions', {
+      messages: [{ role: 'user', content: 'hi' }],
+    }, key);
+
+    expect(status).toBe(200);
+    expect(body.choices[0].message.content).toBe('a real answer');
+    expect(chatCompletion).toHaveBeenCalledTimes(2);
+  });
+
+  it('/v1/responses (non-stream): an in-band relay quota notice fails over', async () => {
+    chatCompletion
+      .mockResolvedValueOnce(QUOTA_RESULT)
+      .mockResolvedValueOnce(GOOD_RESULT);
+
+    const { status, body } = await post(app, '/v1/responses', { input: 'hi' }, key);
+
+    expect(status).toBe(200);
+    expect(body.output_text).toBe('a real answer');
+    expect(chatCompletion).toHaveBeenCalledTimes(2);
+  });
+
+  it('/v1/responses (non-stream): an ordinary "Sorry, ..." answer is NOT treated as a notice', async () => {
+    chatCompletion.mockResolvedValueOnce({
+      choices: [{ message: { role: 'assistant', content: 'Sorry, I cannot help with that.' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+    });
+
+    const { status, body } = await post(app, '/v1/responses', { input: 'hi' }, key);
+
+    expect(status).toBe(200);
+    expect(body.output_text).toBe('Sorry, I cannot help with that.');
+    expect(chatCompletion).toHaveBeenCalledTimes(1);
   });
 
   it('a tool-calls-only completion (no text) is NOT treated as empty', async () => {

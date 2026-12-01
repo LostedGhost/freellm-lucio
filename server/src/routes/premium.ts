@@ -1,14 +1,17 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { getSetting, setSetting, getDb } from '../db/index.js';
+import { getSetting, getDb } from '../db/index.js';
 import {
   SETTING_LICENSE_KEY,
   SETTING_LICENSE_STATUS,
   catalogBaseUrl,
+  catalogFetch,
   getCachedLicenseStatus,
   getSyncState,
   refreshLicenseStatus,
+  storeActivatedLicense,
   syncCatalog,
+  validateLicenseKey,
 } from '../services/catalog-sync.js';
 
 export const premiumRouter = Router();
@@ -48,16 +51,8 @@ premiumRouter.post('/key', async (req: Request, res: Response) => {
     return;
   }
 
-  let result: { valid: boolean; plan: string | null; status: string | null; expiresAt: string | null; reason?: string };
-  try {
-    const r = await fetch(`${catalogBaseUrl()}/v1/license/activate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key }),
-      signal: AbortSignal.timeout(15000),
-    });
-    result = (await r.json()) as typeof result;
-  } catch {
+  const result = await validateLicenseKey(key, 15000);
+  if (!result) {
     res.status(502).json({ error: 'Could not reach the license service. Check your connection and try again.' });
     return;
   }
@@ -73,8 +68,7 @@ premiumRouter.post('/key', async (req: Request, res: Response) => {
     return;
   }
 
-  setSetting(SETTING_LICENSE_KEY, key);
-  await refreshLicenseStatus();
+  await storeActivatedLicense(key, result);
   const sync = await syncCatalog(true);
   res.json({ ...statusPayload(), sync });
 });
@@ -108,7 +102,7 @@ premiumRouter.post('/portal', async (_req: Request, res: Response) => {
     return;
   }
   try {
-    const r = await fetch(`${catalogBaseUrl()}/v1/portal`, {
+    const r = await catalogFetch(`${catalogBaseUrl()}/v1/portal`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ key }),

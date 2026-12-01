@@ -181,14 +181,14 @@ describe('sanitizeForGemini', () => {
   });
 
   it('strips composition / structural keywords absent from Google Schema proto', () => {
-    // not / allOf / oneOf / prefixItems / contains / propertyNames / multipleOf /
-    // dependencies / deprecated are all absent from Google's Schema proto
-    // (https://ai.google.dev/api/caching#Schema). Only anyOf is supported.
+    // not / prefixItems / contains / propertyNames / multipleOf / dependencies /
+    // deprecated are all absent from Google's Schema proto
+    // (https://ai.google.dev/api/caching#Schema). Only anyOf is supported;
+    // oneOf and allOf are rewritten rather than stripped (#1874, see
+    // gemini-schema-compat.test.ts).
     const input = {
       type: 'object',
       not: { type: 'null' },
-      allOf: [{ type: 'object' }],
-      oneOf: [{ type: 'string' }, { type: 'number' }],
       dependencies: { a: ['b'] },
       deprecated: true,
       properties: {
@@ -198,14 +198,80 @@ describe('sanitizeForGemini', () => {
         count: { type: 'number', multipleOf: 0.5 },
       },
     };
+    // prefixItems/contains are stripped, but Gemini requires `items` on every
+    // array (#1334), so the tuple's member becomes `items` and `bag` gets `{}`.
     expect(sanitizeForGemini(input)).toEqual({
       type: 'object',
       properties: {
-        tuple: { type: 'array' },
-        bag: { type: 'array' },
+        tuple: { type: 'array', items: { type: 'string' } },
+        bag: { type: 'array', items: {} },
         names: { type: 'object' },
         count: { type: 'number' },
       },
+    });
+  });
+
+  it('strips x-* vendor extension keys recursively', () => {
+    const input = {
+      type: 'object',
+      'x-root-note': 'ignored by Gemini',
+      properties: {
+        font: {
+          type: 'string',
+          enum: ['INTER', 'LEXEND'],
+          'x-google-enum-descriptions': ['Inter.', 'Lexend.'],
+        },
+        nested: {
+          type: 'object',
+          properties: {
+            mode: {
+              type: 'string',
+              'x-provider-hint': 'local-only',
+            },
+          },
+        },
+      },
+    };
+    expect(sanitizeForGemini(input)).toEqual({
+      type: 'object',
+      properties: {
+        font: {
+          type: 'string',
+          enum: ['INTER', 'LEXEND'],
+        },
+        nested: {
+          type: 'object',
+          properties: {
+            mode: {
+              type: 'string',
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it('preserves real property names that start with x-', () => {
+    const input = {
+      type: 'object',
+      properties: {
+        'x-user-id': {
+          type: 'string',
+          description: 'A real tool argument name, not a schema extension',
+          'x-google-note': 'strip this schema metadata',
+        },
+      },
+      required: ['x-user-id'],
+    };
+    expect(sanitizeForGemini(input)).toEqual({
+      type: 'object',
+      properties: {
+        'x-user-id': {
+          type: 'string',
+          description: 'A real tool argument name, not a schema extension',
+        },
+      },
+      required: ['x-user-id'],
     });
   });
 });
