@@ -1,0 +1,21 @@
+# Paquets de postprod.py, versions relevées dans la venv de VoiceStudio (Python 3.11.16).
+# torch/torchaudio en version CPU :
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.10.0 torchaudio==2.10.0
+# torchcodec doit rester ABSENT : sans lui, VoiceStudio écrit le WAV intermédiaire via soundfile (PCM 16 bits).
+torch==2.10.0
+torchaudio==2.10.0
+numpy==2.2.6
+pedalboard==0.9.20
+soundfile==0.14.0
+num2words==0.5.14
+docopt==0.6.2
+# Filigrane AudioSeal (actif par défaut dans VoiceStudio)
+audioseal==0.2.0
+omegaconf==2.3.1
+antlr4-python3-runtime==4.9.3
+PyYAML==6.0.3
+einops==0.8.2
+# ffmpeg : VoiceStudio utilise celui d'imageio-ffmpeg (ffmpeg 7.1). Optionnel si un ffmpeg
+# système avec libmp3lame est dans le PATH ; pour le même binaire : FFMPEG_PATH=$(python -c
+# "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())")
+imageio-ffmpeg==0.6.0

@@ -19,3 +19,5 @@ dist
 npm-debug.log*
 repo-assets
 free-ai-apis.pdf
+# GPU voice service (deployed to Modal, not part of the server image)
+services

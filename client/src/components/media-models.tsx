@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/page-header'
 import { ModelsTabs } from '@/components/models-tabs'
 import { UsageSummaryCard } from '@/components/usage-summary-card'
 import { useI18n } from '@/i18n'
+import { SpeechPersonasSection } from '@/components/speech-personas-section'
 
 export interface MediaModel {
   id: number
@@ -241,6 +242,12 @@ export function MediaModelsView({ modality }: { modality: 'image' | 'video' | 'a
           renderGroups(groups, `/models/${modality}`)
         )}
       </div>
+
+      {modality === 'audio' && (
+        <SpeechPersonasSection
+          audioModelIds={[...new Set(models.filter(m => m.modality === 'audio' && m.enabled).map(m => m.modelId))].sort()}
+        />
+      )}
 
       {modality === 'audio' && (
         <div className="mt-10 space-y-4">

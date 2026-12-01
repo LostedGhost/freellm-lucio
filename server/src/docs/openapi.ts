@@ -422,7 +422,10 @@ export const openapiSpec = {
         summary: 'Generate speech (text-to-speech)',
         description:
           'OpenAI-compatible text-to-speech, routed through the media catalog. Returns raw audio bytes; ' +
-          'the `Content-Type` reflects the chosen `response_format`.',
+          'the `Content-Type` reflects the chosen `response_format`. `model` may also name a speech persona ' +
+          '(Models → Audio → Voices): a named voice that FreeLLM maps to an upstream model and voice profile, ' +
+          'splits into chunks and falls back from; the response then carries `X-Speech-Persona` ' +
+          '(and `X-Speech-Fallback` when the fallback model answered).',
         requestBody: {
           required: true,
           content: {
@@ -1191,14 +1194,16 @@ export const openapiSpec = {
         type: 'object',
         required: ['input'],
         properties: {
-          model: { type: 'string', default: 'auto' },
+          model: { type: 'string', default: 'auto', description: "'auto', an audio model id, or a speech persona name." },
           input: { type: 'string', minLength: 1 },
           voice: {
             type: 'string',
             description:
-              'OpenAI voice names are translated to the selected provider voice. Native Gemini and SiliconFlow names are also accepted; unknown names use the provider default.',
+              'OpenAI voice names are translated to the selected provider voice. Native Gemini and SiliconFlow names are also accepted; unknown names use the provider default. ' +
+              'With a speech persona, a mood/alias name maps to its voice profile and anything unknown uses the persona default voice.',
           },
           response_format: { type: 'string', example: 'mp3' },
+          language: { type: 'string', example: 'fr', description: 'Forwarded to custom OpenAI-compatible speech endpoints.' },
         },
       },
       TranscriptionRequest: {

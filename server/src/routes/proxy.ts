@@ -12,6 +12,7 @@ import { runSearch, SearchError, searchRetryAfterSec, listSearchEngines } from '
 import { runDecision, DecisionError, decisionRetryAfterSec, listDecisionModels, DECISION_QUESTION_TYPES } from '../services/decision.js';
 import { retryAfterSeconds } from '../lib/retry-hint.js';
 import { runImageGeneration, runVideoGeneration, runSpeech, runTranscription, MediaError, MAX_TRANSCRIPTION_BYTES } from '../services/media.js';
+import { findSpeechPersona, runPersonaSpeech } from '../services/speech-personas.js';
 import multer from 'multer';
 import { getDb } from '../db/index.js';
 import { retiredUpstreamSwitchedOffSql } from '../services/model-state.js';
@@ -1264,6 +1265,7 @@ const SpeechBody = z.object({
   input: z.string().min(1),
   voice: z.string().optional(),
   response_format: z.string().optional(),
+  language: z.string().trim().min(2).max(10).optional(),
 });
 
 proxyRouter.post('/audio/speech', async (req: Request, res: Response) => {
@@ -1274,11 +1276,20 @@ proxyRouter.post('/audio/speech', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const result = await runSpeech(parsed.data.model, {
-      input: parsed.data.input, voice: parsed.data.voice, format: parsed.data.response_format,
-    });
+    const speech = {
+      input: parsed.data.input, voice: parsed.data.voice, format: parsed.data.response_format, language: parsed.data.language,
+    };
+    // A speech persona (Models → Audio → Voices) is a named voice FreeLLM
+    // manages: mood → profile, chunking, timeout and fallback.
+    const named = findSpeechPersona(parsed.data.model);
+    const personaResult = named ? await runPersonaSpeech(named.name, named.persona, speech) : null;
+    const result = personaResult ?? await runSpeech(parsed.data.model, speech);
     res.setHeader('Content-Type', result.contentType);
     res.setHeader('X-Provider', safeHeaderValue(result.platform));
+    if (personaResult) {
+      res.setHeader('X-Speech-Persona', safeHeaderValue(personaResult.persona));
+      if (personaResult.fallback) res.setHeader('X-Speech-Fallback', safeHeaderValue(personaResult.fallback.model));
+    }
     res.send(result.audio);
   } catch (err: any) {
     const status = err instanceof MediaError ? err.status : 502;

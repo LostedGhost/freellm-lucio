@@ -296,6 +296,22 @@ Anthropic's `document` content blocks are accepted on `/v1/messages` when their 
 
 `POST /v1/images/generations`, `POST /v1/videos/generations`, and `POST /v1/audio/speech` route across the providers that serve media models. Images and speech also accept custom OpenAI-compatible media endpoints; video does not. Browse and toggle them on the dashboard's **Models → Image / Video / Audio** tabs.
 
+### Speech personas (named voices)
+
+A **speech persona** is a voice FreeLLM manages end to end, defined on **Models → Audio → Voices** (or `GET`/`PUT /api/settings/speech-personas`). Clients send its name as the speech `model`:
+
+```bash
+curl http://localhost:3001/v1/audio/speech   -H "Authorization: Bearer freellmapi-your-unified-key"   -H "Content-Type: application/json"   -d '{"model":"drea","voice":"joyeuse","input":"Bonjour !"}' --output voice.mp3
+```
+
+FreeLLM then:
+
+- resolves the persona's upstream audio `model` (typically a custom OpenAI-compatible endpoint registered as **Audio** from Keys → Add key → Custom provider) and its voice profile: `voice` may name a mood/alias from the persona's `voices` map, an upstream profile id, or nothing (`defaultVoice`);
+- forces `responseFormat` / `language` when set, splits the input at sentence ends into `chunkChars` pieces, calls the endpoint once per piece with the persona's `timeoutSeconds` (a GPU that scales to zero needs minutes for its first call) and joins the MP3 or PCM WAV pieces into one file;
+- answers with `fallbackModel` (e.g. `auto`, with that provider's default voice) when the persona fails or is disabled.
+
+The response carries `X-Speech-Persona`, plus `X-Speech-Fallback` when the fallback model answered. `language` is also accepted on any speech request and forwarded to custom endpoints. A ready-made GPU voice service for Modal lives in [`services/voice-modal`](../../../services/voice-modal/README.md).
+
 Video generation is served by two platforms — **`pollinations`** and **`huggingface`** (`VIDEO_PLATFORMS`). It accepts a JSON body with `prompt`, optional `model` (`auto` by default), and provider-dependent `duration`, `aspect_ratio`, `image`, `seed`, and `audio` options. A video job runs for minutes, so the whole surface is **bounded to a 5-minute timeout** (`VIDEO_FETCH_TIMEOUT_MS`); if the provider hasn't finished by then the request returns `504`. A client that hangs up mid-generation is detected via the socket `close` event, which aborts the work so the gateway does not keep polling (and fail over to a second provider) for a response nobody is waiting for.
 
 HuggingFace models route through the **fal queue** (`router.huggingface.co/fal-ai/…`): the request is submitted as a queued job, polled every 500 ms until `COMPLETED`, and the resulting video URL is fetched and streamed back. Pollinations models are requested directly. Both return the generated video as binary MP4 data with `X-Provider` and `X-Model` response headers:

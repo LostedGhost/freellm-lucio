@@ -8,6 +8,7 @@ import type { ProxyMode } from '@freellmapi/shared/types.js';
 import { getSavedFusionConfig, setSavedFusionConfig, savedFusionConfigSchema, getFusionMaxK } from '../services/fusion.js';
 import { isUnifyEnabled, setUnifyEnabled, getUnifyOverrides, setUnifyOverrides, unifyOverridesSchema } from '../services/model-groups.js';
 import { getClaudeModelMap, setClaudeModelMap } from '../services/anthropic-map.js';
+import { getSpeechPersonas, setSpeechPersonas } from '../services/speech-personas.js';
 import { getGeminiModelMap, setGeminiModelMap } from '../services/gemini-map.js';
 import { getOllamaEmulationMode } from './ollama.js';
 import { MIN_CONTEXT_WINDOW_SETTING, MIN_CONTEXT_WINDOW_PRESETS } from '../lib/min-context-window.js';
@@ -228,6 +229,24 @@ settingsRouter.put('/anthropic-map', (req: Request, res: Response) => {
       ? err.issues.map((e: any) => (e.path?.length ? `${e.path.join('.')}: ${e.message}` : e.message)).slice(0, 5).join(', ')
       : (err?.message ?? 'invalid');
     res.status(400).json({ error: { message: `Invalid anthropic model map: ${detail}`, type: 'invalid_request_error' } });
+  }
+});
+
+// Speech personas (Models → Audio → Voices): named voices FreeLLM manages —
+// upstream audio model, mood → voice profile, chunking, timeout, fallback.
+// PUT replaces the whole map.
+settingsRouter.get('/speech-personas', (_req: Request, res: Response) => {
+  res.json({ personas: getSpeechPersonas() });
+});
+
+settingsRouter.put('/speech-personas', (req: Request, res: Response) => {
+  try {
+    res.json({ personas: setSpeechPersonas(req.body?.personas) });
+  } catch (err: any) {
+    const detail = err?.issues
+      ? err.issues.map((e: any) => (e.path?.length ? `${e.path.join('.')}: ${e.message}` : e.message)).slice(0, 5).join(', ')
+      : (err?.message ?? 'invalid');
+    res.status(400).json({ error: { message: `Invalid speech personas: ${detail}`, type: 'invalid_request_error' } });
   }
 });
 

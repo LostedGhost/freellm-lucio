@@ -1,0 +1,14 @@
+# Profils VoiceStudio que le relais accepte (un identifiant par ligne).
+# Voix par défaut « Dréa B », puis un profil par humeur enregistrée (docs/voix-humeurs.md).
+# Après modification : relancer la tâche planifiée « Drea - voix » (ou redémarrer la session).
+e0eb9292
+# Humeurs (validées par Ludel le 2026-11-30)
+d86f7ef4
+0fbe3eba
+d5a90fd9
+4c73512a
+13c628f6
+8232150e
+bb0058e2
+458d7873
+0260a646

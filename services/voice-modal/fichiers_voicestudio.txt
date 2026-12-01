@@ -1,0 +1,13 @@
+# Fichiers de VoiceStudio (AGPL-3.0) à copier dans VS_DIR (défaut /vs) au déploiement.
+# Chemins relatifs à %APPDATA%\VoiceStudio\runtime\project\backend\ ; même arborescence dans VS_DIR.
+# Ne pas versionner ces fichiers dans le dépôt de Dréa : postprod.py les importe.
+core/__init__.py
+core/language_variants.py
+core/render_trace.py
+services/__init__.py
+services/text_normalization.py
+services/number_words_ml.py
+services/number_words_ur.py
+services/audio_dsp.py
+services/audio_io.py
+services/watermark.py

@@ -123,7 +123,15 @@ export interface VideoResult {
   contentType: string;
 }
 export interface ImageParams { prompt: string; n?: number; size?: string }
-export interface SpeechParams { input: string; voice?: string; format?: string }
+export interface SpeechParams {
+  input: string;
+  voice?: string;
+  format?: string;
+  /** Forwarded as `language` to custom endpoints (OpenAI-compatible servers such as VoiceStudio accept it). */
+  language?: string;
+  /** Upstream timeout for custom endpoints (speech personas raise it for GPUs that scale to zero). */
+  timeoutMs?: number;
+}
 export interface VideoParams {
   prompt: string;
   duration?: number;
@@ -1183,11 +1191,12 @@ async function callSpeechProvider(
       const body: Record<string, unknown> = { model: row.model_id, input: p.input };
       if (p.voice) body.voice = p.voice;
       if (p.format) body.response_format = p.format;
+      if (p.language) body.language = p.language;
       const r = await mediaFetch(`${credential.baseUrl}/audio/speech`, 'custom', 'audio', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...bearerAuthHeader(key) },
         body: JSON.stringify(body),
-      });
+      }, p.timeoutMs ?? FETCH_TIMEOUT_MS);
       return {
         audio: Buffer.from(await r.arrayBuffer()),
         contentType: r.headers.get('content-type') ?? contentTypeFor(fmt),
