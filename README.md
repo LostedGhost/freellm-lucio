@@ -191,11 +191,13 @@ Hosts such as Render's free tier wipe the local disk on every restart or redeplo
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | _(unset = disabled)_ | PostgreSQL connection string, e.g. Neon's `postgresql://…/freellm?sslmode=require` |
+| `DATABASE_URL` | _(unset = disabled)_ | PostgreSQL connection string, e.g. Neon's `postgresql://…/freellm?sslmode=require`. TLS with a verified certificate by default; `sslmode=no-verify` for a self-signed server certificate, `sslmode=disable` on a private network only |
 | `ENCRYPTION_KEY` | — | **Required and must never change**: stored provider keys are encrypted with it |
 | `PERSIST_SYNC_INTERVAL_SECONDS` | `60` | Periodic change check (`0` disables it; write-triggered sync still runs) |
 | `PERSIST_EXCLUDE_TABLES` | logs, caches, rate windows | Tables emptied in the snapshot (see `.env.example`) |
 | `PERSIST_SNAPSHOT_ID` | `default` | Snapshot name, to host several instances on one database |
+
+**Moving to another PostgreSQL server:** run `npm run db:switch` and paste the server URL (`postgresql://user:password@host:5432`, hidden input). It creates the `freellm` database (`--db <name>` to change it) and the snapshot table, copies the snapshots from the old `DATABASE_URL` if you give it (a newer snapshot already on the new server is never overwritten), then prints the new `DATABASE_URL` to set on the host (`--write-env` also writes it to `.env`, `--show-url` shows the password). Non-interactive: `NEW_DATABASE_URL` / `OLD_DATABASE_URL`. Nothing is deleted on either server.
 
 It complements the file / HTTP / Hugging Face backup (`FREEAPI_DB_BACKUP_*`), which has no PostgreSQL target. Run a single instance per snapshot ID.
 

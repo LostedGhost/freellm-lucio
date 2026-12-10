@@ -5,7 +5,7 @@ import path from 'path';
 import zlib from 'zlib';
 import Database from 'better-sqlite3';
 import { initDb, getDb } from '../../db/index.js';
-import { buildSnapshot, isPostgresPersistenceEnabled } from '../../db/neon-persistence.js';
+import { buildSnapshot, isPostgresPersistenceEnabled, pgConnectionConfig } from '../../db/neon-persistence.js';
 
 describe('neon-persistence snapshot', () => {
   const savedExclude = process.env.PERSIST_EXCLUDE_TABLES;
@@ -24,6 +24,16 @@ describe('neon-persistence snapshot', () => {
     delete process.env.DATABASE_URL;
     expect(isPostgresPersistenceEnabled()).toBe(false);
     if (saved !== undefined) process.env.DATABASE_URL = saved;
+  });
+
+  it('maps sslmode to an explicit TLS setting and strips it from the URL', () => {
+    const base = 'postgresql://u:p@db.example.com:5432/freellm';
+    expect(pgConnectionConfig(base)).toEqual({ connectionString: base, ssl: { rejectUnauthorized: true } });
+    expect(pgConnectionConfig(`${base}?sslmode=require`).ssl).toEqual({ rejectUnauthorized: true });
+    expect(pgConnectionConfig(`${base}?sslmode=no-verify`).ssl).toEqual({ rejectUnauthorized: false });
+    const off = pgConnectionConfig(`${base}?sslmode=disable&application_name=x`);
+    expect(off.ssl).toBe(false);
+    expect(off.connectionString).toBe(`${base}?application_name=x`);
   });
 
   it('keeps durable tables (providers/keys, settings) and empties volatile ones', () => {

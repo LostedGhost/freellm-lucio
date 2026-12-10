@@ -39,7 +39,16 @@ const runtimeRequire = createRequire(import.meta.url);
 type RawSqlite = Db & { serialize(): Buffer; close(): void };
 type SqliteCtor = new (source: Buffer) => RawSqlite;
 
-const SNAPSHOT_TABLE = 'freellm_sqlite_snapshots';
+export const SNAPSHOT_TABLE = 'freellm_sqlite_snapshots';
+export const SNAPSHOT_TABLE_DDL = `
+  CREATE TABLE IF NOT EXISTS ${SNAPSHOT_TABLE} (
+    id          TEXT PRIMARY KEY,
+    data        BYTEA NOT NULL,
+    sha256      TEXT NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+`;
 // High-churn logs / caches / rate windows: rebuilt at runtime, not worth
 // persisting. Tables absent from a given schema version are simply skipped.
 const DEFAULT_EXCLUDED_TABLES = [
@@ -62,20 +71,34 @@ let debounceTimer: NodeJS.Timeout | null = null;
 let intervalTimer: NodeJS.Timeout | null = null;
 let started = false;
 
+/**
+ * Connection settings for a PostgreSQL URL. TLS is configured explicitly
+ * instead of through the URL's sslmode, whose meaning changes in the next pg
+ * major version:
+ *   - sslmode=disable   → plain TCP (private network / localhost only);
+ *   - sslmode=no-verify → TLS without certificate check (self-signed server
+ *                         certificate; encrypts but does not authenticate);
+ *   - anything else     → TLS with a verified certificate (default).
+ * Shared with the `db:switch` script so both connect the same way.
+ */
+export function pgConnectionConfig(rawUrl: string): Pick<pg.PoolConfig, 'connectionString' | 'ssl'> {
+  const url = new URL(rawUrl);
+  const mode = url.searchParams.get('sslmode');
+  url.searchParams.delete('sslmode');
+  const ssl = mode === 'disable' ? false
+    : mode === 'no-verify' ? { rejectUnauthorized: false }
+    : { rejectUnauthorized: true };
+  return { connectionString: url.toString(), ssl };
+}
+
 export function isPostgresPersistenceEnabled(): boolean {
   return Boolean(process.env.DATABASE_URL);
 }
 
 function getPool(): pg.Pool {
   if (!pool) {
-    // TLS is configured explicitly (verified certificate) instead of through
-    // the URL's sslmode, whose meaning changes in the next pg major version.
-    const url = new URL(process.env.DATABASE_URL!);
-    const sslDisabled = url.searchParams.get('sslmode') === 'disable';
-    url.searchParams.delete('sslmode');
     pool = new pg.Pool({
-      connectionString: url.toString(),
-      ssl: sslDisabled ? false : { rejectUnauthorized: true },
+      ...pgConnectionConfig(process.env.DATABASE_URL!),
       max: 2,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 15_000,
@@ -88,15 +111,7 @@ function getPool(): pg.Pool {
 }
 
 async function ensureSchema(): Promise<void> {
-  await getPool().query(`
-    CREATE TABLE IF NOT EXISTS ${SNAPSHOT_TABLE} (
-      id          TEXT PRIMARY KEY,
-      data        BYTEA NOT NULL,
-      sha256      TEXT NOT NULL,
-      size_bytes  INTEGER NOT NULL,
-      updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-    )
-  `);
+  await getPool().query(SNAPSHOT_TABLE_DDL);
 }
 
 function excludedTables(): string[] {
