@@ -187,7 +187,28 @@
     "injectSystemDateWebSearch": "Web search",
     "injectSystemDateAlways": "Always",
     "readyOnlyModels": "अहिले चल्न सक्ने मोडेलहरू मात्र देखाउनुहोस्",
-    "readyOnlyModelsHelp": "मोडेल सूची लोड गर्ने एपहरू, जस्तै Open WebUI, ले अहिले नै अनुरोध लिन सक्ने मोडेलहरू मात्र देख्नेछन्। मोडेल तयार हुनेबित्तिकै फेरि देखिन्छ। एपले अझै पनि पूरा सूची माग्न सक्छ।"
+    "readyOnlyModelsHelp": "मोडेल सूची लोड गर्ने एपहरू, जस्तै Open WebUI, ले अहिले नै अनुरोध लिन सक्ने मोडेलहरू मात्र देख्नेछन्। मोडेल तयार हुनेबित्तिकै फेरि देखिन्छ। एपले अझै पनि पूरा सूची माग्न सक्छ।",
+    "sectionPrivacy": "Privacy",
+    "privacyDescription": "Send the model \"auto_free\" to route only to providers whose published data policy says they do not train on your API traffic. Providers nobody has reviewed, and custom endpoints, stay out until you mark them.",
+    "privacyLevel": "auto_free accepts",
+    "privacyLevelHelp": "No training also admits providers that keep requests for a while (abuse monitoring, debugging) without training on them. Zero retention admits only providers that do not store requests at all.",
+    "privacyPolicyZeroRetention": "Zero retention",
+    "privacyPolicyNoTraining": "No training",
+    "privacyPolicyTrains": "Trains on data",
+    "privacyPolicyUnknown": "Unknown",
+    "privacyShowAll": "Show providers without a key",
+    "privacyEligibleCount": "{eligible} of {total} providers with a key can serve auto_free.",
+    "privacyNoKeyedProviders": "No provider with a key yet. Turn on \"Show providers without a key\" to review them all.",
+    "privacyEligible": "Eligible for auto_free",
+    "privacyOverrideBuiltin": "Reviewed verdict",
+    "privacyOverrideLabel": "Data policy for {provider}",
+    "privacySource": "Source",
+    "privacyReviewed": "Reviewed {date}",
+    "privacyOverridden": "Your override",
+    "privacyNotResearched": "Not reviewed: excluded from auto_free until you set a policy.",
+    "privacyLoadError": "Could not load provider data policies.",
+    "privacySaveError": "Could not save the data policy.",
+    "privacyDisclaimer": "Verdicts summarise each provider's own terms on the review date, for free-tier use. Terms change: check the source, and override a provider when your account differs (for example after opting out of training)."
   },
   "models": {
     "title": "नमूनाहरू",
@@ -1040,7 +1061,8 @@
     "artifactHtml": "HTML पृष्ठ",
     "artifactSvg": "SVG छवि",
     "artifactLines": "पङ्क्तिहरू",
-    "artifactResize": "पूर्वावलोकनको आकार बदल्नुहोस्"
+    "artifactResize": "पूर्वावलोकनको आकार बदल्नुहोस्",
+    "autoFreeModel": "Auto Free (no training on your data)"
   },
   "playgroundSessions": {
     "heading": "कुराकानीहरू",

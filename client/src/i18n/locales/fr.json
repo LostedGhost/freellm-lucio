@@ -187,7 +187,28 @@
     "injectSystemDateWebSearch": "Recherche web",
     "injectSystemDateAlways": "Toujours",
     "readyOnlyModels": "Afficher uniquement les modèles disponibles maintenant",
-    "readyOnlyModelsHelp": "Les applications qui chargent la liste des modèles, comme Open WebUI, ne voient que les modèles capables de traiter une requête maintenant. Un modèle réapparaît dès que possible. Une application peut toujours demander la liste complète."
+    "readyOnlyModelsHelp": "Les applications qui chargent la liste des modèles, comme Open WebUI, ne voient que les modèles capables de traiter une requête maintenant. Un modèle réapparaît dès que possible. Une application peut toujours demander la liste complète.",
+    "sectionPrivacy": "Confidentialité",
+    "privacyDescription": "Utilisez le modèle « auto_free » pour ne router que vers les fournisseurs dont la politique publiée exclut l'entraînement sur votre trafic API. Les fournisseurs non examinés et les endpoints personnalisés restent exclus tant que vous ne les avez pas qualifiés.",
+    "privacyLevel": "auto_free accepte",
+    "privacyLevelHelp": "Sans entraînement admet aussi les fournisseurs qui conservent les requêtes un temps (lutte contre les abus, débogage) sans entraîner dessus. Sans rétention n'admet que les fournisseurs qui ne stockent pas du tout les requêtes.",
+    "privacyPolicyZeroRetention": "Sans rétention",
+    "privacyPolicyNoTraining": "Sans entraînement",
+    "privacyPolicyTrains": "Entraîne sur les données",
+    "privacyPolicyUnknown": "Inconnu",
+    "privacyShowAll": "Afficher les fournisseurs sans clé",
+    "privacyEligibleCount": "{eligible} fournisseur(s) sur {total} avec une clé peuvent servir auto_free.",
+    "privacyNoKeyedProviders": "Aucun fournisseur avec une clé pour l'instant. Activez « Afficher les fournisseurs sans clé » pour tous les passer en revue.",
+    "privacyEligible": "Éligible à auto_free",
+    "privacyOverrideBuiltin": "Verdict examiné",
+    "privacyOverrideLabel": "Politique de données pour {provider}",
+    "privacySource": "Source",
+    "privacyReviewed": "Examiné le {date}",
+    "privacyOverridden": "Votre choix",
+    "privacyNotResearched": "Non examiné : exclu d'auto_free tant que vous n'avez pas défini de politique.",
+    "privacyLoadError": "Impossible de charger les politiques de données des fournisseurs.",
+    "privacySaveError": "Impossible d'enregistrer la politique de données.",
+    "privacyDisclaimer": "Les verdicts résument les conditions de chaque fournisseur à la date d'examen, pour l'usage gratuit. Elles évoluent : vérifiez la source et corrigez un fournisseur si votre compte diffère (par exemple après avoir refusé l'entraînement)."
   },
   "models": {
     "title": "Modèles",
@@ -1040,7 +1061,8 @@
     "artifactHtml": "Page HTML",
     "artifactSvg": "Image SVG",
     "artifactLines": "lignes",
-    "artifactResize": "Redimensionner l’aperçu"
+    "artifactResize": "Redimensionner l’aperçu",
+    "autoFreeModel": "Auto Free (aucun entraînement sur vos données)"
   },
   "playgroundSessions": {
     "heading": "Conversations",

@@ -89,6 +89,17 @@ curl http://localhost:3001/v1/chat/completions \
 
 配置档名写错会返回一个明确的 `400`，而不是悄悄退回默认行为。配置档就是具名的回退链（见 [功能](../../../README.zh-cn.md#功能)），在仪表盘里创建和切换；当前生效的那条就是单写 `auto` 会用的。
 
+## 隐私路由 `auto_free`
+
+`auto_free` 的路由方式与 `auto` 相同，但只会发往**其公开的数据政策声明不使用 API 流量训练模型**的服务商。可与其他形式组合：`auto_free:fast` 即在隐私池内执行 `auto:fast`，`auto_free:<配置档名>` 即该链路中剔除不合格服务商后的部分。所有聊天入口（`/v1/chat/completions`、`/v1/completions`、`/v1/responses`、`/v1/messages`、Gemini 与 Ollama 接口、MCP）均支持。
+
+- 每个服务商都有一个依据其隐私政策、条款或 DPA（针对网关所用的**免费层**）审阅得出的结论：`zero_retention`（不存储）、`no_training`（可能短期保留，但不用于训练）、`trains` 或 `unknown`。
+- 默认接受 `no_training` 与 `zero_retention`；可在 **设置 > 隐私** 中收紧为仅 `zero_retention`。
+- 默认拒绝：未审阅的服务商、无法约束上游的路由器以及所有自定义端点均为 `unknown`，在你手动标记之前不会被使用。
+- 故障转移、粘性会话与探索都不会离开隐私池；`decision` 策略的判定调用也只发给合格的服务商。没有可用的合格服务商时返回 `400`（`code: no_private_models`），而不会回退到可能训练的服务商。
+
+结论概括的是审阅日期时各服务商的条款，并非法律意见；条款会变化，请以来源页面为准。
+
 ## 流式输出
 
 ```python

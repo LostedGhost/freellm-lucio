@@ -43,6 +43,8 @@ import { isDegraded } from './degradation.js';
 import { modelStatsKey, endpointScopeForBaseUrl } from '../lib/endpoint-scope.js';
 import { isToolBenched } from '../lib/tool-capability.js';
 import { parseModelScope, scopeAllows } from '../lib/model-scope.js';
+import { parseAutoModel, AUTO_FREE_MODEL_ID } from '../lib/auto-model.js';
+import { privatePlatformPredicate, getAutoFreeLevel } from './data-policy.js';
 import { getKeyQuotaHeadroom, inferQuotaPoolKey } from './provider-quota.js';
 import type { BaseProvider } from '../providers/base.js';
 import type { Platform } from '@freellmapi/shared/types.js';
@@ -1338,6 +1340,12 @@ export interface ResolvedChain {
    *  scored under the axis the client asked for. Absent for plain `auto` and
    *  `auto:<chain-name>`, where the operator's global strategy is what governs. */
   strategyOverride?: PresetStrategy;
+  /** Set for `auto_free` / `auto_free:<suffix>`: the chain holds only
+   *  platforms whose data policy meets the configured auto_free level
+   *  (services/data-policy.ts). Callers must also seed the fallback state's
+   *  skipPlatforms with privacyBlockedPlatforms(), so nothing the router adds
+   *  on its own (a sticky model, a failover) can leave that pool. */
+  privateOnly?: boolean;
 }
 
 const GLOBAL_SORT_ALIASES: Record<string, string> = {
@@ -1493,6 +1501,38 @@ function activeChainOrThrow(db: Db): ChainRow[] {
 }
 
 export function resolveRoutingChain(modelString: string | undefined): ResolvedChain {
+  const parsed = parseAutoModel(modelString);
+  if (!parsed?.privateOnly) return resolveAutoChain(modelString);
+  return restrictToPrivatePlatforms(resolveAutoChain(parsed.base), modelString!.trim().toLowerCase());
+}
+
+/**
+ * `auto_free`: the chain its `auto` form resolves to, minus every platform
+ * whose data policy does not meet the auto_free level. Order, enable flags and
+ * the alias's preset are kept, so `auto_free:fast` is `auto:fast` over the
+ * private pool. An empty result is a client-facing 400 that says why — routing
+ * a privacy request anywhere else is exactly what the alias exists to prevent.
+ */
+function restrictToPrivatePlatforms(resolved: ResolvedChain, requested: string): ResolvedChain {
+  const allowed = privatePlatformPredicate();
+  const chain = resolved.chain.filter(entry => allowed(entry.platform));
+  if (!chain.some(entry => entry.enabled)) {
+    const level = getAutoFreeLevel() === 'zero_retention'
+      ? 'neither train on nor retain API data'
+      : 'do not train on API data';
+    const err = new Error(
+      `'${requested}' found no enabled model on a provider whose data policy says they ${level}. `
+      + 'Add a key for such a provider, enable its models in this chain, or review provider data policies in Settings → Privacy.',
+    ) as any;
+    err.status = 400;
+    err.code = 'no_private_models';
+    throw err;
+  }
+  const suffix = resolved.strategyKey.startsWith('auto:') ? resolved.strategyKey.slice('auto'.length) : '';
+  return { ...resolved, chain, strategyKey: `${AUTO_FREE_MODEL_ID}${suffix}`, privateOnly: true };
+}
+
+function resolveAutoChain(modelString: string | undefined): ResolvedChain {
   const db = getDb();
 
   if (!modelString || modelString.toLowerCase() === 'auto') {

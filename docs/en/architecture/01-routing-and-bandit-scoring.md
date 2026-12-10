@@ -27,6 +27,7 @@ The enabled fallback chain is sourced from (in priority order):
 2. **Global fallback_config** — the legacy single chain
 3. **Global sort alias** — `auto:smart`, `auto:fast`, `auto:cheap`, `auto:reliable`, `auto:balanced`
 4. **Profile by name** — `auto:my-profile`
+5. **Private pool** — `auto_free` / `auto_free:<suffix>` resolves its `auto` form, then keeps only platforms whose data policy meets the configured level (`services/data-policy.ts`). Callers also seed the request's `skipPlatforms` with every non-qualifying platform (`applyPrivacyGuard`), so a sticky/preferred model injected outside the chain cannot leave the pool.
 
 Each chain row (`ChainRow`) carries the model's static metadata (`intelligence_rank`, `size_label`, `monthly_token_budget`, rate limits, capabilities) plus the **endpoint scope** (`''` for catalog models, `'custom:<base_url_hash>'` for relay models) so two relays serving the same `model_id` are scored and rate-limited independently.
 
@@ -289,7 +290,7 @@ Independent of the routing strategy on purpose — model ranking and key selecti
 | `orderKeysByScore(entry, keys)` | Per-key Thompson ordering |
 | `orderKeysByRemainingQuota(entry, ordered)` | Re-sorts by observed remaining quota (roomiest first) |
 | `quotaWeightingApplies(entry)` | Whether remaining-quota weighting is meaningful for this chain entry |
-| `resolveRoutingChain(modelString)` | Parses `auto`, `auto:smart`, `auto:profile-name` |
+| `resolveRoutingChain(modelString)` | Parses `auto`, `auto:smart`, `auto:profile-name`, `auto_free[:suffix]` (parsing lives in `lib/auto-model.ts`) |
 | `getKeySelectionStrategy()` / `setKeySelectionStrategy(s)` | Read/write the `key_selection_strategy` setting |
 | `getHeadroomThresholds()` / `setHeadroomThresholds(rampStart, floor)` | Read/write tunable headroom thresholds |
 | `getPeakHoursConfig()` / `setPeakHoursConfig(patch)` | Read/write peak-hours settings |

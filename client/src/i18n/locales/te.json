@@ -187,7 +187,28 @@
     "injectSystemDateWebSearch": "Web search",
     "injectSystemDateAlways": "Always",
     "readyOnlyModels": "ఇప్పుడు పనిచేయగల మోడల్‌లను మాత్రమే చూపించు",
-    "readyOnlyModelsHelp": "మోడల్ జాబితాను లోడ్ చేసే యాప్‌లు, ఉదాహరణకు Open WebUI, ఇప్పుడే అభ్యర్థనను స్వీకరించగల మోడల్‌లను మాత్రమే చూస్తాయి. మోడల్ సిద్ధమైన వెంటనే మళ్లీ కనిపిస్తుంది. యాప్ ఇప్పటికీ పూర్తి జాబితాను అడగవచ్చు."
+    "readyOnlyModelsHelp": "మోడల్ జాబితాను లోడ్ చేసే యాప్‌లు, ఉదాహరణకు Open WebUI, ఇప్పుడే అభ్యర్థనను స్వీకరించగల మోడల్‌లను మాత్రమే చూస్తాయి. మోడల్ సిద్ధమైన వెంటనే మళ్లీ కనిపిస్తుంది. యాప్ ఇప్పటికీ పూర్తి జాబితాను అడగవచ్చు.",
+    "sectionPrivacy": "Privacy",
+    "privacyDescription": "Send the model \"auto_free\" to route only to providers whose published data policy says they do not train on your API traffic. Providers nobody has reviewed, and custom endpoints, stay out until you mark them.",
+    "privacyLevel": "auto_free accepts",
+    "privacyLevelHelp": "No training also admits providers that keep requests for a while (abuse monitoring, debugging) without training on them. Zero retention admits only providers that do not store requests at all.",
+    "privacyPolicyZeroRetention": "Zero retention",
+    "privacyPolicyNoTraining": "No training",
+    "privacyPolicyTrains": "Trains on data",
+    "privacyPolicyUnknown": "Unknown",
+    "privacyShowAll": "Show providers without a key",
+    "privacyEligibleCount": "{eligible} of {total} providers with a key can serve auto_free.",
+    "privacyNoKeyedProviders": "No provider with a key yet. Turn on \"Show providers without a key\" to review them all.",
+    "privacyEligible": "Eligible for auto_free",
+    "privacyOverrideBuiltin": "Reviewed verdict",
+    "privacyOverrideLabel": "Data policy for {provider}",
+    "privacySource": "Source",
+    "privacyReviewed": "Reviewed {date}",
+    "privacyOverridden": "Your override",
+    "privacyNotResearched": "Not reviewed: excluded from auto_free until you set a policy.",
+    "privacyLoadError": "Could not load provider data policies.",
+    "privacySaveError": "Could not save the data policy.",
+    "privacyDisclaimer": "Verdicts summarise each provider's own terms on the review date, for free-tier use. Terms change: check the source, and override a provider when your account differs (for example after opting out of training)."
   },
   "models": {
     "title": "మోడల్స్",
@@ -1040,7 +1061,8 @@
     "artifactHtml": "HTML పేజీ",
     "artifactSvg": "SVG చిత్రం",
     "artifactLines": "పంక్తులు",
-    "artifactResize": "ప్రివ్యూ పరిమాణం మార్చు"
+    "artifactResize": "ప్రివ్యూ పరిమాణం మార్చు",
+    "autoFreeModel": "Auto Free (no training on your data)"
   },
   "playgroundSessions": {
     "heading": "సంభాషణలు",

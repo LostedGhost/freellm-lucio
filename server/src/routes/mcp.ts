@@ -3,7 +3,8 @@ import type { NextFunction, Request, Response } from 'express';
 import { getDb, getUnifiedApiKey, getSetting } from '../db/index.js';
 import { extractApiToken, timingSafeStringEqual } from './proxy.js';
 import { runSearch, searchStatus } from '../services/search.js';
-import { buildModelListing } from '../services/model-listing.js';
+import { buildModelListing, privateAutoListing } from '../services/model-listing.js';
+import { AUTO_FREE_MODEL_ID } from '../lib/auto-model.js';
 import { supportedParametersForPlatforms } from '../lib/sampling-params.js';
 import { getRoutingScores, getRoutingStrategy, setRoutingStrategy } from '../services/router.js';
 import type { RoutingStrategy } from '../services/scoring.js';
@@ -79,6 +80,7 @@ function toolError(message: string) {
 function listModels(args: Record<string, unknown>): unknown {
   const availableOnly = args.available_only !== false; // default true: agents want what they can use
   const { models, autoContextWindow } = buildModelListing();
+  const privateAuto = privateAutoListing();
   const rows = (availableOnly ? models.filter(m => m.available === 1) : models).map(m => ({
     id: m.id,
     name: m.name,
@@ -90,6 +92,10 @@ function listModels(args: Record<string, unknown>): unknown {
   }));
   return {
     auto: { id: 'auto', description: 'router picks the best available model', context_window: autoContextWindow },
+    // Null when no provider meeting the data-policy bar is enabled and keyed.
+    auto_free: privateAuto
+      ? { id: AUTO_FREE_MODEL_ID, description: 'router picks among providers that do not train on your data', context_window: privateAuto.contextWindow }
+      : null,
     count: rows.length,
     models: rows,
   };
@@ -437,7 +443,7 @@ const TOOLS: Record<string, McpTool> = {
       properties: {
         prompt: { type: 'string', minLength: 1, maxLength: 400_000, description: 'The complete task or question for the selected FreeLLMAPI model.' },
         system: { type: 'string', minLength: 1, maxLength: 50_000, description: 'Optional system instructions for the FreeLLMAPI model.' },
-        model: { type: 'string', minLength: 1, maxLength: 256, description: 'Model id, named chain, or auto. Omit to use MCP_INFERENCE_DEFAULT_MODEL.' },
+        model: { type: 'string', minLength: 1, maxLength: 256, description: 'Model id, named chain, auto, or auto_free (only providers that do not train on your data). Omit to use MCP_INFERENCE_DEFAULT_MODEL.' },
         temperature: { type: 'number', minimum: 0, maximum: 2 },
         max_tokens: { type: 'integer', minimum: 1, maximum: 32_768 },
         timeout_ms: { type: 'integer', minimum: 1_000, maximum: MAX_MCP_INFERENCE_TIMEOUT_MS, description: 'Optional request timeout. Defaults to MCP_INFERENCE_TIMEOUT_MS or 120000.' },

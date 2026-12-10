@@ -983,7 +983,7 @@ export const openapiSpec = {
         type: 'object',
         required: ['messages'],
         properties: {
-          model: { type: 'string', description: "Model id, or 'auto' for automatic routing.", default: 'auto' },
+          model: { type: 'string', description: "Model id, or a router id: 'auto' (active chain), 'auto:<axis>' / 'auto:<chain>', or 'auto_free' (only providers whose data policy says they do not train on API data; composes as 'auto_free:fast', 'auto_free:<chain>').", default: 'auto' },
           messages: { type: 'array', minItems: 1, items: { $ref: '#/components/schemas/Message' } },
           temperature: { type: 'number', minimum: 0, maximum: 2 },
           max_tokens: { type: 'integer', description: 'Values <= 0 are treated as "no limit".' },
@@ -1083,7 +1083,7 @@ export const openapiSpec = {
         type: 'object',
         required: ['prompt'],
         properties: {
-          model: { type: 'string', default: 'auto' },
+          model: { type: 'string', description: "Model id, or a router id: 'auto' (active chain), 'auto:<axis>' / 'auto:<chain>', or 'auto_free' (only providers whose data policy says they do not train on API data; composes as 'auto_free:fast', 'auto_free:<chain>').", default: 'auto' },
           prompt: { type: 'string' },
           suffix: { type: 'string', description: 'Text after the cursor, for fill-in-the-middle clients.' },
           temperature: { type: 'number', minimum: 0, maximum: 2 },
@@ -1233,7 +1233,7 @@ export const openapiSpec = {
         type: 'object',
         required: ['input'],
         properties: {
-          model: { type: 'string', default: 'auto' },
+          model: { type: 'string', description: "Model id, or a router id: 'auto' (active chain), 'auto:<axis>' / 'auto:<chain>', or 'auto_free' (only providers whose data policy says they do not train on API data; composes as 'auto_free:fast', 'auto_free:<chain>').", default: 'auto' },
           instructions: { type: 'string', nullable: true, description: 'System-level guidance, sent as a system message.' },
           input: {
             description: 'A string, or an array of Responses input items.',
@@ -1261,7 +1261,7 @@ export const openapiSpec = {
         type: 'object',
         required: ['messages'],
         properties: {
-          model: { type: 'string', description: 'Anthropic model name; mapped to your free pool. Defaults to `auto`.' },
+          model: { type: 'string', description: 'Anthropic model name; mapped to your free pool. Defaults to `auto`; `auto_free` routes only to providers whose data policy says they do not train on API data.' },
           max_tokens: { type: 'integer', description: 'Anthropic-required; non-positive values fall back to a default.' },
           messages: {
             type: 'array',

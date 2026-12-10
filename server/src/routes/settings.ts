@@ -28,6 +28,14 @@ import {
 import { getHeadroomThresholds, setHeadroomThresholds, getTaskWeightShare, setTaskWeightShare, getMinReliabilityFloor, setMinReliabilityFloor, isProviderMomentAttributionEnabled, setProviderMomentAttribution } from '../services/router.js';
 import { MCP_ENABLED_SETTING, isMcpServerEnabled } from './mcp.js';
 import { z } from 'zod';
+import {
+  AUTO_FREE_LEVELS,
+  DATA_POLICIES,
+  isKnownPolicyPlatform,
+  listPlatformDataPolicies,
+  setAutoFreeLevel,
+  setDataPolicyOverride,
+} from '../services/data-policy.js';
 import { getAppVersion } from '../lib/app-version.js';
 import {
   UNIFIED_MAX_TOKENS_SETTING,
@@ -99,6 +107,46 @@ settingsRouter.put('/models-ready-only', (req: Request, res: Response) => {
     return;
   }
   res.json({ enabled: setModelsReadyOnlyDefault(parsed.data.enabled) });
+});
+
+// Provider data policies and the `auto_free` router (services/data-policy.ts).
+// GET lists every relevant platform with its researched verdict, the
+// operator's override and whether auto_free may route to it; PUTs set the
+// minimum level auto_free accepts and per-platform overrides (null clears).
+settingsRouter.get('/data-policy', (_req: Request, res: Response) => {
+  const { level, platforms } = listPlatformDataPolicies();
+  res.json({
+    level,
+    platforms: platforms.map(p => ({ ...p, name: getProvider(p.platform as Platform)?.name ?? p.platform })),
+  });
+});
+
+const autoFreeLevelSchema = z.object({ level: z.enum(AUTO_FREE_LEVELS) }).strict();
+
+settingsRouter.put('/data-policy/level', (req: Request, res: Response) => {
+  const parsed = autoFreeLevelSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: `Invalid auto_free level: expected one of ${AUTO_FREE_LEVELS.join(', ')}`, type: 'invalid_request_error' } });
+    return;
+  }
+  res.json({ level: setAutoFreeLevel(parsed.data.level) });
+});
+
+const dataPolicyOverrideSchema = z.object({ policy: z.enum(DATA_POLICIES).nullable() }).strict();
+
+settingsRouter.put('/data-policy/platforms/:platform', (req: Request, res: Response) => {
+  const platform = String(req.params.platform ?? '').trim().toLowerCase();
+  if (!platform || platform.length > 64 || !isKnownPolicyPlatform(platform)) {
+    res.status(404).json({ error: { message: `Unknown provider '${platform.slice(0, 64)}'`, type: 'invalid_request_error' } });
+    return;
+  }
+  const parsed = dataPolicyOverrideSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: { message: `Invalid data policy: expected one of ${DATA_POLICIES.join(', ')} or null`, type: 'invalid_request_error' } });
+    return;
+  }
+  const overrides = setDataPolicyOverride(platform, parsed.data.policy);
+  res.json({ platform, override: overrides[platform] ?? null });
 });
 
 // Opt-in system-date injection into outbound system prompts (#1931).

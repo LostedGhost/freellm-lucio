@@ -94,6 +94,34 @@ curl http://localhost:3001/v1/chat/completions \
 
 An unknown profile name returns a clear `400` rather than silently falling back. Profiles are named fallback chains (see [Features](../../../README.md#features)) — create and switch them from the dashboard; whichever is active is what plain `auto` uses.
 
+## Private routing (`auto_free`)
+
+`auto_free` routes like `auto`, but only to providers whose **published data policy says they do not train on API traffic**. Use it for prompts you do not want to end up in someone's training set:
+
+```bash
+curl http://localhost:3001/v1/chat/completions   -H "Authorization: Bearer freellmapi-your-unified-key"   -H "Content-Type: application/json"   -d '{
+    "model": "auto_free",
+    "messages": [{"role": "user", "content": "Summarise this internal memo: ..."}]
+  }'
+```
+
+It composes with the other forms: `auto_free:fast` is `auto:fast` over the private pool, and `auto_free:<profile-name>` is that chain minus the providers that do not qualify. It works on every chat surface (`/v1/chat/completions`, `/v1/completions`, `/v1/responses`, `/v1/messages`, the Gemini and Ollama endpoints, and the MCP `ask_freellmapi` tool).
+
+How a provider qualifies:
+
+- Each provider carries a verdict reviewed against its own privacy policy, terms or DPA, **for the free tier the gateway uses** (many providers train on free traffic but not on paid traffic): `zero_retention` (not stored), `no_training` (may be kept for a while, e.g. abuse monitoring, but never used to train), `trains`, or `unknown`.
+- `auto_free` accepts `no_training` and `zero_retention` by default. **Settings > Privacy** can tighten it to `zero_retention` only.
+- It fails closed: a provider nobody has reviewed, a router whose upstream providers are not bound by the same promise, and every custom endpoint are `unknown` and stay out until you mark them.
+- **Settings > Privacy** lists every provider with its verdict, what it retains, the source page and the review date, and lets you override one — for example after turning off training in your Mistral console, after enabling Zero Data Retention on Groq, or for a custom endpoint that is your own self-hosted model.
+
+Guarantees while a request routes as `auto_free`:
+
+- Failover, retries, sticky sessions and exploration never leave the private pool: every non-qualifying provider is excluded for the whole request, including a model the conversation was previously stuck to.
+- With the `decision` routing strategy, the decision call (which reads part of the conversation) only goes to a qualifying decision provider; otherwise the request routes as Balanced without one.
+- When no qualifying provider is enabled and keyed, the request is refused with a `400` (`code: no_private_models`) that says so, instead of falling back to a provider that may train. `auto_free` is listed in `GET /v1/models` only while it can serve.
+
+Limits: verdicts summarise each provider's terms on the review date and are not legal advice; terms change, so check the source before relying on one. The server-side `web_search` tool, when a client asks for it, sends search queries to the configured search engine, which is outside this filter.
+
 ## Model listing
 
 `GET /v1/models` lists the whole catalog, including models you cannot call yet, so a client can show what exists as well as what is connected. `?available=true` (aliases `?connected=true`, `?ready=true`) narrows to models that can serve a request now.
@@ -104,7 +132,7 @@ Each catalog entry also carries `execution_status`, a live answer to "would a re
 - `needsKey` — the model is disabled, or no enabled key matches it at all.
 - `exhausted` — keys match the model but every one of them is blocked at this moment, so a request would fail immediately. This is the state a burst of 429s produces, and it clears on its own when the cooldowns expire.
 
-`?execution_status=ready` (also `needsKey`, `exhausted`; matched case-insensitively) narrows the catalog rows to one status, so an agent can ask for models it can call without reading the whole list. An unrecognised value filters nothing. Like `?available=`, the filter applies only to catalog rows: `auto`, `fusion` and the `auto:<profile>` chains are router entries rather than models with keys of their own, and are always listed.
+`?execution_status=ready` (also `needsKey`, `exhausted`; matched case-insensitively) narrows the catalog rows to one status, so an agent can ask for models it can call without reading the whole list. An unrecognised value filters nothing. Like `?available=`, the filter applies only to catalog rows: `auto`, `fusion` and the `auto:<profile>` chains are router entries rather than models with keys of their own, and are always listed (`auto_free` is listed whenever its private pool has a usable model).
 
 ```bash
 curl "http://localhost:3001/v1/models?execution_status=ready" \

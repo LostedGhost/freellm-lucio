@@ -1,8 +1,9 @@
 import type { ModelListRow } from '@freellmapi/shared/types.js';
 import { getDb, getSetting, setSetting } from '../db/index.js';
 import { isUnifyEnabled, getModelGroups } from './model-groups.js';
-import { CONTEXT_WINDOW_SAFETY_FACTOR, hasUsableKeyForModel, resolveRoutingChain, routableKeyIdsForModel } from './router.js';
+import { CONTEXT_WINDOW_SAFETY_FACTOR, hasUsableKeyForModel, resolveRoutingChain, routableKeyIdsForModel, type ChainRow } from './router.js';
 import { retiredUpstreamSwitchedOffSql } from './model-state.js';
+import { AUTO_FREE_MODEL_ID } from '../lib/auto-model.js';
 import { getActiveProfileId } from './profile-models.js';
 import { passesContextWindowFloor } from '../lib/min-context-window.js';
 
@@ -190,6 +191,30 @@ export function autoMaxContextWindow(): number | null {
     if (best == null || servable > best) best = servable;
   }
   return best;
+}
+
+/**
+ * The router entry for `auto_free` (services/data-policy.ts): whether its
+ * private pool has a model a request could use (and, with the ready-only
+ * filter, one that can take a request now), and the window to advertise —
+ * the same upper median `auto` uses (#1717), over that pool only. Null when
+ * the pool is empty (no compliant provider enabled or keyed): listings then
+ * leave `auto_free` out instead of advertising an id that answers 400.
+ */
+export function privateAutoListing(
+  readyNow?: { chainReady(chain: ChainRow[]): boolean } | null,
+): { contextWindow: number | null } | null {
+  let chain: ChainRow[];
+  try {
+    chain = resolveRoutingChain(AUTO_FREE_MODEL_ID).chain;
+  } catch {
+    return null;
+  }
+  const usable = chain.filter(entry => entry.enabled && routableKeyIdsForModel(entry.model_db_id).length > 0);
+  if (usable.length === 0) return null;
+  // The ready-only listing default (#2051) applies here as it does to `auto`.
+  if (readyNow && !readyNow.chainReady(chain)) return null;
+  return { contextWindow: servableContextWindow(usable.map(entry => advertisedContextWindow(entry.context_window))) };
 }
 
 export function buildModelListing(): ModelListing {

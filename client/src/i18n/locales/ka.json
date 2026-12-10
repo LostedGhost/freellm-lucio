@@ -187,7 +187,28 @@
     "injectSystemDateWebSearch": "Web search",
     "injectSystemDateAlways": "Always",
     "readyOnlyModels": "მხოლოდ ახლა ხელმისაწვდომი მოდელების ჩვენება",
-    "readyOnlyModelsHelp": "აპები, რომლებიც მოდელების სიას ტვირთავენ, მაგალითად Open WebUI, დაინახავენ მხოლოდ იმ მოდელებს, რომლებსაც ახლა შეუძლიათ მოთხოვნის მიღება. მოდელი ხელახლა გამოჩნდება, როგორც კი შეძლებს. აპს მაინც შეუძლია სრული სიის მოთხოვნა."
+    "readyOnlyModelsHelp": "აპები, რომლებიც მოდელების სიას ტვირთავენ, მაგალითად Open WebUI, დაინახავენ მხოლოდ იმ მოდელებს, რომლებსაც ახლა შეუძლიათ მოთხოვნის მიღება. მოდელი ხელახლა გამოჩნდება, როგორც კი შეძლებს. აპს მაინც შეუძლია სრული სიის მოთხოვნა.",
+    "sectionPrivacy": "Privacy",
+    "privacyDescription": "Send the model \"auto_free\" to route only to providers whose published data policy says they do not train on your API traffic. Providers nobody has reviewed, and custom endpoints, stay out until you mark them.",
+    "privacyLevel": "auto_free accepts",
+    "privacyLevelHelp": "No training also admits providers that keep requests for a while (abuse monitoring, debugging) without training on them. Zero retention admits only providers that do not store requests at all.",
+    "privacyPolicyZeroRetention": "Zero retention",
+    "privacyPolicyNoTraining": "No training",
+    "privacyPolicyTrains": "Trains on data",
+    "privacyPolicyUnknown": "Unknown",
+    "privacyShowAll": "Show providers without a key",
+    "privacyEligibleCount": "{eligible} of {total} providers with a key can serve auto_free.",
+    "privacyNoKeyedProviders": "No provider with a key yet. Turn on \"Show providers without a key\" to review them all.",
+    "privacyEligible": "Eligible for auto_free",
+    "privacyOverrideBuiltin": "Reviewed verdict",
+    "privacyOverrideLabel": "Data policy for {provider}",
+    "privacySource": "Source",
+    "privacyReviewed": "Reviewed {date}",
+    "privacyOverridden": "Your override",
+    "privacyNotResearched": "Not reviewed: excluded from auto_free until you set a policy.",
+    "privacyLoadError": "Could not load provider data policies.",
+    "privacySaveError": "Could not save the data policy.",
+    "privacyDisclaimer": "Verdicts summarise each provider's own terms on the review date, for free-tier use. Terms change: check the source, and override a provider when your account differs (for example after opting out of training)."
   },
   "models": {
     "title": "მოდელები",
@@ -1040,7 +1061,8 @@
     "artifactHtml": "HTML გვერდი",
     "artifactSvg": "SVG სურათი",
     "artifactLines": "ხაზი",
-    "artifactResize": "გადახედვის ზომის შეცვლა"
+    "artifactResize": "გადახედვის ზომის შეცვლა",
+    "autoFreeModel": "Auto Free (no training on your data)"
   },
   "playgroundSessions": {
     "heading": "საუბრები",

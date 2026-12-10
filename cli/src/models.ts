@@ -88,6 +88,14 @@ export function resolveLaunchModel(
   if (!known) {
     // `auto` is served by the router itself and need not appear in any roster.
     if (id === 'auto') return { id, contextWindow: typeof window === 'number' ? window : undefined, unavailable: false };
+    // The gateway lists `auto_free` only while at least one provider whose data
+    // policy rules out training is enabled and keyed.
+    if (id === 'auto_free') {
+      throw new UnknownModelError(
+        "'auto_free' is not available on this gateway: no enabled provider meets its data policy."
+        + ' Review provider data policies in the dashboard (Settings → Privacy).',
+      );
+    }
     const suggestions = full
       .map(model => model.id)
       .filter(candidate => candidate.includes(id) || id.includes(candidate))

@@ -271,7 +271,9 @@ describe('GET /v1/models ready-only default (#2051)', () => {
 
     await setReadyOnly(true);
     const after = await ids('/v1/models', anthropic());
-    expect(after).toEqual(['auto', ...CLAUDE_ALIASES, 'ready-model']);
+    // groq is a no-training provider (services/data-policy.ts), so its ready
+    // model also keeps `auto_free` listed.
+    expect(after).toEqual(['auto', 'auto_free', ...CLAUDE_ALIASES, 'ready-model']);
     expect(await ids('/v1/models?execution_status=all', anthropic())).toEqual(before);
   });
 

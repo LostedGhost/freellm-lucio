@@ -187,7 +187,28 @@
     "injectSystemDateWebSearch": "Web search",
     "injectSystemDateAlways": "Always",
     "readyOnlyModels": "Näytä vain mallit, jotka voivat toimia nyt",
-    "readyOnlyModelsHelp": "Mallilistan lataavat sovellukset, kuten Open WebUI, näkevät vain mallit, jotka voivat ottaa pyynnön vastaan juuri nyt. Malli näkyy taas heti, kun se on mahdollista. Sovellus voi yhä pyytää koko listan."
+    "readyOnlyModelsHelp": "Mallilistan lataavat sovellukset, kuten Open WebUI, näkevät vain mallit, jotka voivat ottaa pyynnön vastaan juuri nyt. Malli näkyy taas heti, kun se on mahdollista. Sovellus voi yhä pyytää koko listan.",
+    "sectionPrivacy": "Privacy",
+    "privacyDescription": "Send the model \"auto_free\" to route only to providers whose published data policy says they do not train on your API traffic. Providers nobody has reviewed, and custom endpoints, stay out until you mark them.",
+    "privacyLevel": "auto_free accepts",
+    "privacyLevelHelp": "No training also admits providers that keep requests for a while (abuse monitoring, debugging) without training on them. Zero retention admits only providers that do not store requests at all.",
+    "privacyPolicyZeroRetention": "Zero retention",
+    "privacyPolicyNoTraining": "No training",
+    "privacyPolicyTrains": "Trains on data",
+    "privacyPolicyUnknown": "Unknown",
+    "privacyShowAll": "Show providers without a key",
+    "privacyEligibleCount": "{eligible} of {total} providers with a key can serve auto_free.",
+    "privacyNoKeyedProviders": "No provider with a key yet. Turn on \"Show providers without a key\" to review them all.",
+    "privacyEligible": "Eligible for auto_free",
+    "privacyOverrideBuiltin": "Reviewed verdict",
+    "privacyOverrideLabel": "Data policy for {provider}",
+    "privacySource": "Source",
+    "privacyReviewed": "Reviewed {date}",
+    "privacyOverridden": "Your override",
+    "privacyNotResearched": "Not reviewed: excluded from auto_free until you set a policy.",
+    "privacyLoadError": "Could not load provider data policies.",
+    "privacySaveError": "Could not save the data policy.",
+    "privacyDisclaimer": "Verdicts summarise each provider's own terms on the review date, for free-tier use. Terms change: check the source, and override a provider when your account differs (for example after opting out of training)."
   },
   "models": {
     "title": "Mallit",
@@ -1040,7 +1061,8 @@
     "artifactHtml": "HTML-sivu",
     "artifactSvg": "SVG-kuva",
     "artifactLines": "riviä",
-    "artifactResize": "Muuta esikatselun kokoa"
+    "artifactResize": "Muuta esikatselun kokoa",
+    "autoFreeModel": "Auto Free (no training on your data)"
   },
   "playgroundSessions": {
     "heading": "Keskustelut",

@@ -7,7 +7,8 @@ import type {
 } from '@freellmapi/shared/types.js';
 import { isLoopbackRequest } from '../lib/loopback.js';
 import { getSetting, getUnifiedApiKey } from '../db/index.js';
-import { buildModelListing } from '../services/model-listing.js';
+import { buildModelListing, privateAutoListing } from '../services/model-listing.js';
+import { AUTO_FREE_MODEL_ID } from '../lib/auto-model.js';
 import { extractApiToken, timingSafeStringEqual } from './proxy.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
 import { runInboundChat, type InboundChatResult, type InboundChatWire } from '../lib/inbound-chat.js';
@@ -113,7 +114,9 @@ ollamaRouter.get('/api/tags', (req, res) => {
       quantization_level: 'remote',
     },
   };
-  res.json({ models: [auto, ...models.filter(model => model.available === 1).map(ollamaModel)] });
+  // auto_free (data-policy.ts): only while its private pool can serve.
+  const autoFree = privateAutoListing() ? [{ ...auto, name: AUTO_FREE_MODEL_ID, model: AUTO_FREE_MODEL_ID }] : [];
+  res.json({ models: [auto, ...autoFree, ...models.filter(model => model.available === 1).map(ollamaModel)] });
 });
 
 ollamaRouter.get('/api/version', (req, res) => {
@@ -132,14 +135,16 @@ ollamaRouter.post('/api/show', (req, res) => {
     return;
   }
   const id = normalizeOllamaModel(parsed.data.model || parsed.data.name);
-  const { models, autoContextWindow } = buildModelListing();
-  if (id === 'auto') {
+  const { models, autoContextWindow: activeContextWindow } = buildModelListing();
+  const privateAuto = id === AUTO_FREE_MODEL_ID ? privateAutoListing() : null;
+  const autoContextWindow = privateAuto ? privateAuto.contextWindow : activeContextWindow;
+  if (id === 'auto' || privateAuto) {
     // /api/tags advertises `auto`, and clients probe /api/show for
     // capabilities before using a model.
     res.json({
       license: '',
       modified_at: CATALOG_MODIFIED_AT,
-      modelfile: 'FROM auto',
+      modelfile: `FROM ${id}`,
       parameters: `num_ctx ${autoContextWindow ?? 128000}`,
       template: '{{ .Prompt }}',
       details: {

@@ -8,6 +8,7 @@ import type {
 import { getDb } from '../db/index.js';
 import {
   routeRequest,
+  resolveRoutingChain,
   resolveStickyPreference,
   routingReserveTokens,
   resolveModelGroupCandidates,
@@ -51,6 +52,8 @@ import { sanitizeProviderErrorMessage } from './error-redaction.js';
 import { newClientAbortError, isUpstreamClassificationOutput } from './error-classify.js';
 import { logRequest } from './request-log.js';
 import { getStickyModel, setStickyModel } from '../routes/proxy.js';
+import { parseAutoModel } from './auto-model.js';
+import { applyPrivacyGuard } from '../services/data-policy.js';
 import type { CompletionOptions } from '../providers/base.js';
 
 export interface InboundChatRequest {
@@ -98,12 +101,27 @@ interface ResolvedPin {
   preferredModel?: number;
   strictChain?: ChainRow[];
   pinnedLabel: string | null;
+  /** `auto_free`: strictChain is the private pool; see services/data-policy.ts. */
+  privateOnly?: boolean;
 }
 
 function resolvePin(model: string | undefined, messages: ChatMessage[], sessionId?: string): ResolvedPin {
   const requested = model?.trim();
-  const auto = !requested || requested.toLowerCase() === 'auto' || requested.toLowerCase().startsWith('auto:');
-  if (auto) {
+  const auto = parseAutoModel(requested);
+  if (auto?.privateOnly) {
+    // auto_free walks only the private pool, so it needs the resolved chain
+    // (a 400 with the reason when that pool is empty), not the active one.
+    const resolved = resolveRoutingChain(requested);
+    return {
+      // Same unscoped sticky bucket this module writes; the private chain
+      // filters out any model a plain-auto turn stuck to.
+      preferredModel: resolveStickyPreference(getStickyModel(messages, sessionId), resolved.chain),
+      strictChain: resolved.chain,
+      pinnedLabel: null,
+      privateOnly: true,
+    };
+  }
+  if (auto || !requested) {
     return {
       preferredModel: resolveStickyPreference(getStickyModel(messages, sessionId)),
       pinnedLabel: null,
@@ -192,6 +210,8 @@ export async function runInboundChat(
   }
 
   const state = newFallbackState();
+  // auto_free: no path may leave the private pool.
+  applyPrivacyGuard(state, pin);
   const attemptLog: AttemptRecord[] = [];
   const wantsTools = (input.tools?.length ?? 0) > 0;
   // Lets the failover loop learn which models reject tool calls (#1230).

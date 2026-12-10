@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { buildModelListing, type NormalizedModel } from '../services/model-listing.js';
+import { buildModelListing, privateAutoListing, type NormalizedModel } from '../services/model-listing.js';
+import { AUTO_FREE_MODEL_ID } from '../lib/auto-model.js';
 import { extractApiToken } from './proxy.js';
 import { resolveAuth, prependSystemPrompt, type ResolvedAuth } from '../lib/system-prompt.js';
 import { maybeInjectSystemDate } from '../lib/system-date.js';
@@ -66,12 +67,17 @@ function authenticate(req: Request, res: Response): ResolvedAuth | null {
 
 function modelShape(model: NormalizedModel | null, autoContextWindow: number | null, id = 'auto') {
   const context = model?.contextWindow ?? autoContextWindow ?? 128_000;
+  const privateAuto = !model && id === AUTO_FREE_MODEL_ID;
   return {
     name: `models/${model?.id ?? id}`,
-    displayName: model?.name ?? 'Auto (router picks the best available model)',
+    displayName: model?.name ?? (privateAuto
+      ? 'Auto Free (providers that do not train on your data)'
+      : 'Auto (router picks the best available model)'),
     description: model
       ? `FreeLLMAPI catalog model served by ${model.ownedBy}`
-      : 'FreeLLMAPI automatically selects the best available model',
+      : privateAuto
+        ? 'FreeLLMAPI selects among providers whose data policy says they do not train on API data'
+        : 'FreeLLMAPI automatically selects the best available model',
     inputTokenLimit: context,
     // The current catalog does not yet carry a separate output ceiling. Keep a
     // conservative interoperable value instead of inventing per-model limits.
@@ -84,6 +90,7 @@ function modelShape(model: NormalizedModel | null, autoContextWindow: number | n
 geminiRouter.get('/models', (req, res) => {
   if (!authenticate(req, res)) return;
   const { models, autoContextWindow } = buildModelListing();
+  const privateAuto = privateAutoListing();
   const availableOnly = String(req.query.available ?? '').toLowerCase();
   const listed = ['1', 'true', 'yes'].includes(availableOnly)
     ? models.filter(model => model.available === 1)
@@ -91,6 +98,7 @@ geminiRouter.get('/models', (req, res) => {
   res.json({
     models: [
       modelShape(null, autoContextWindow),
+      ...(privateAuto ? [modelShape(null, privateAuto.contextWindow, AUTO_FREE_MODEL_ID)] : []),
       ...listed.map(model => modelShape(model, autoContextWindow)),
     ],
   });
@@ -103,6 +111,13 @@ geminiRouter.get(/^\/models\/(.+)$/, (req, res) => {
   if (requested === 'auto') {
     res.json(modelShape(null, autoContextWindow));
     return;
+  }
+  if (requested === AUTO_FREE_MODEL_ID) {
+    const privateAuto = privateAutoListing();
+    if (privateAuto) {
+      res.json(modelShape(null, privateAuto.contextWindow, AUTO_FREE_MODEL_ID));
+      return;
+    }
   }
   const model = models.find(entry => entry.id === requested);
   if (!model) {

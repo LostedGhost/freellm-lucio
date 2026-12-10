@@ -461,7 +461,7 @@ export default function PlaygroundPage() {
   // guesswork about a model that has not been picked yet.
   const modelBlindToImages = pendingImages.length > 0
     && selectedModel !== 'auto' && selectedModel !== 'fusion'
-    && !selectedModel.startsWith('auto:')
+    && !selectedModel.startsWith('auto:') && !selectedModel.startsWith('auto_free')
     && !visionValues.has(selectedModel)
 
   // Follow the stream only while the reader is parked at the bottom. Judging
@@ -1016,6 +1016,8 @@ export default function PlaygroundPage() {
   // per-provider, not global, so tier-first matches the server's preset; #135.)
   const pickerOptions = [
     { value: 'auto', label: t('playground.autoModel'), sub: '', isNew: false, platforms: [] as string[] },
+    // auto over providers whose data policy rules out training (Settings → Privacy).
+    { value: 'auto_free', label: t('playground.autoFreeModel'), sub: 'auto_free', isNew: false, platforms: [] as string[] },
     { value: 'fusion', label: t('playground.fusionModel'), sub: '', isNew: false, platforms: [] as string[] },
     ...chainOptions,
     ...modelOptions
@@ -1045,6 +1047,8 @@ export default function PlaygroundPage() {
 
   const activeModelLabel = selectedModel === 'auto'
     ? t('playground.autoModel')
+    : selectedModel === 'auto_free'
+    ? t('playground.autoFreeModel')
     : selectedModel === 'fusion'
     ? t('playground.fusionModel')
     : selectedModel.startsWith('auto:')

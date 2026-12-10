@@ -10,6 +10,7 @@
 | **Pool key** | Shared quota pool identifier (`provider-quota.ts:inferQuotaPoolKey`), e.g. `openrouter::free`, `google::project`, `custom::key123`. Keys in the same pool share one allowance. |
 | **Least-remaining** | Key selection strategy (`c4c0221`) that picks the key with the most remaining quota in the pool (`services/router.ts:getKeySelectionStrategy`), skipping `::account` pools. |
 | **`auto:<name>`** | Named fallback chain exposed as a selectable model in `GET /v1/models` (`cc1e985`) — e.g. `auto:fast` routes only through that chain. |
+| **`auto_free`** | Router id that routes like `auto` but only to providers whose reviewed data policy rules out training on API data (`services/data-policy.ts`); fails closed on unreviewed providers and custom endpoints. Operator overrides and the strictness level live in Settings > Privacy. See [REST API](../api/01-rest-api.md#private-routing-auto_free). |
 | **Model-age gate** | Catalog sync rule: new models are `premium` for 30 days then become `free` on the next signed sync (`services/catalog-sync.ts`). |
 | **Bandit router** | Thompson-sampling router (`services/router.ts` + `scoring.ts`) that balances reliability/speed/intelligence/headroom posteriors with 10% explore. |
 | **In-flight window** | Concurrent request deduplication window — **not** deduplicated for idempotency (`95bc46f`, `services/idempotency.ts:16-20`) — a concurrent retry with the same `Idempotency-Key` may race. |

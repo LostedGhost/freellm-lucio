@@ -9,6 +9,7 @@ import {
   Monitor,
   Moon,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Wrench,
@@ -22,6 +23,7 @@ import {
 } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Switch } from '@/components/ui/switch'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip } from '@/components/tooltip'
 import { SUPPORTED_LOCALES, type Locale, useI18n } from '@/i18n'
 import { type Theme, useTheme } from '@/theme-context'
@@ -280,10 +282,11 @@ const ENGINES = [
   { id: 'hard-budget', tKey: 'engineHardBudget', lossless: false },
 ] as const
 
-type SectionId = 'general' | 'compression' | 'advanced' | 'preview'
+type SectionId = 'general' | 'privacy' | 'compression' | 'advanced' | 'preview'
 
 const SECTIONS = [
   { id: 'general', tKey: 'sectionGeneral', icon: SlidersHorizontal },
+  { id: 'privacy', tKey: 'sectionPrivacy', icon: ShieldCheck },
   { id: 'compression', tKey: 'sectionCompression', icon: Gauge },
   { id: 'advanced', tKey: 'sectionAdvanced', icon: Wrench },
   { id: 'preview', tKey: 'sectionPreview', icon: FlaskConical },
@@ -665,6 +668,181 @@ function GeneralSection({ open }: { open: boolean }) {
   )
 }
 
+// ── Privacy: provider data policies and the `auto_free` router ─────────────
+// The server owns the researched verdicts (services/data-policy.ts); this
+// section shows them with their sources and lets the operator override a
+// provider — after opting out of training on their account, or for a custom
+// endpoint they run themselves — and choose how strict `auto_free` is.
+
+type DataPolicy = 'zero_retention' | 'no_training' | 'trains' | 'unknown'
+type AutoFreeLevel = 'no_training' | 'zero_retention'
+
+interface PlatformDataPolicy {
+  platform: string
+  name: string
+  builtin: { policy: DataPolicy; retention: string; note?: string; source: string; reviewed: string } | null
+  override: DataPolicy | null
+  effective: DataPolicy
+  eligible: boolean
+  inCatalog: boolean
+  hasKey: boolean
+}
+
+const DATA_POLICY_KEYS: Record<DataPolicy, string> = {
+  zero_retention: 'settings.privacyPolicyZeroRetention',
+  no_training: 'settings.privacyPolicyNoTraining',
+  trains: 'settings.privacyPolicyTrains',
+  unknown: 'settings.privacyPolicyUnknown',
+}
+
+const DATA_POLICY_TONE: Record<DataPolicy, string> = {
+  zero_retention: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  no_training: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
+  trains: 'bg-destructive/10 text-destructive',
+  unknown: 'bg-muted text-muted-foreground',
+}
+
+// Select value standing for "no override: use the researched verdict".
+const BUILTIN_CHOICE = 'builtin'
+
+function PrivacySection({ open }: { open: boolean }) {
+  const { t } = useI18n()
+  const [level, setLevel] = useState<AutoFreeLevel>('no_training')
+  const [platforms, setPlatforms] = useState<PlatformDataPolicy[] | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(() => {
+    apiFetch<{ level: AutoFreeLevel; platforms: PlatformDataPolicy[] }>('/api/settings/data-policy')
+      .then(res => {
+        setLevel(res.level)
+        setPlatforms(res.platforms)
+        setError(null)
+      })
+      .catch(() => setError(t('settings.privacyLoadError')))
+  }, [t])
+
+  useEffect(() => {
+    if (open) load()
+  }, [open, load])
+
+  function updateLevel(next: AutoFreeLevel) {
+    const prev = level
+    setLevel(next)
+    apiFetch<{ level: AutoFreeLevel }>('/api/settings/data-policy/level', {
+      method: 'PUT',
+      body: JSON.stringify({ level: next }),
+    })
+      .then(load)
+      .catch(() => setLevel(prev))
+  }
+
+  function updateOverride(platform: string, choice: string) {
+    const policy = choice === BUILTIN_CHOICE ? null : (choice as DataPolicy)
+    apiFetch(`/api/settings/data-policy/platforms/${encodeURIComponent(platform)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ policy }),
+    })
+      .then(load)
+      .catch(() => setError(t('settings.privacySaveError')))
+  }
+
+  const keyed = (platforms ?? []).filter(p => p.hasKey && p.inCatalog)
+  const eligibleKeyed = keyed.filter(p => p.eligible).length
+  const shown = showAll ? platforms ?? [] : keyed
+  const overrideItems = [
+    { value: BUILTIN_CHOICE, label: t('settings.privacyOverrideBuiltin') },
+    ...(Object.keys(DATA_POLICY_KEYS) as DataPolicy[]).map(policy => ({ value: policy, label: t(DATA_POLICY_KEYS[policy]) })),
+  ]
+
+  return (
+    <>
+      <SectionHeader title={t('settings.sectionPrivacy')} description={t('settings.privacyDescription')} />
+      <Row
+        label={t('settings.privacyLevel')}
+        hint={t('settings.privacyLevelHelp')}
+        control={(
+          <OptionBar
+            value={level}
+            onValueChange={updateLevel}
+            options={[
+              { value: 'no_training', label: t('settings.privacyPolicyNoTraining') },
+              { value: 'zero_retention', label: t('settings.privacyPolicyZeroRetention') },
+            ]}
+            ariaLabel={t('settings.privacyLevel')}
+            className="w-full grid-cols-2 sm:w-72"
+          />
+        )}
+      />
+      <Row
+        label={t('settings.privacyShowAll')}
+        control={(
+          <Switch aria-label={t('settings.privacyShowAll')} checked={showAll} onCheckedChange={setShowAll} />
+        )}
+      />
+      <div className="space-y-3 pt-4">
+        {error && <p className="text-xs text-destructive">{error}</p>}
+        {platforms && (
+          <p className="text-xs text-muted-foreground">
+            {t('settings.privacyEligibleCount', { eligible: eligibleKeyed, total: keyed.length })}
+          </p>
+        )}
+        {platforms && shown.length === 0 && (
+          <p className="text-xs text-muted-foreground">{t('settings.privacyNoKeyedProviders')}</p>
+        )}
+        <ul className="divide-y divide-border/60 rounded-xl border">
+          {shown.map(p => (
+            <li key={p.platform} className="space-y-1.5 px-3 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-sm font-medium">{p.name}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${DATA_POLICY_TONE[p.effective]}`}>
+                    {t(DATA_POLICY_KEYS[p.effective])}
+                  </span>
+                  {p.eligible && <Check aria-label={t('settings.privacyEligible')} className="size-3.5 text-emerald-600 dark:text-emerald-400" />}
+                </div>
+                <Select
+                  value={p.override ?? BUILTIN_CHOICE}
+                  onValueChange={value => updateOverride(p.platform, String(value))}
+                  items={overrideItems}
+                >
+                  <SelectTrigger size="sm" aria-label={t('settings.privacyOverrideLabel', { provider: p.name })} className="w-44 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {overrideItems.map(item => (
+                      <SelectItem key={item.value} value={item.value} label={item.label}>{item.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {p.builtin ? (
+                <div className="space-y-0.5 text-xs leading-relaxed text-muted-foreground">
+                  <p>{p.builtin.retention}</p>
+                  {p.builtin.note && <p>{p.builtin.note}</p>}
+                  <p>
+                    {p.builtin.source && (
+                      <a href={p.builtin.source} target="_blank" rel="noreferrer noopener" className="underline underline-offset-2 hover:text-foreground">
+                        {t('settings.privacySource')}
+                      </a>
+                    )}
+                    {p.builtin.source && ' · '}
+                    {t('settings.privacyReviewed', { date: p.builtin.reviewed })}
+                    {p.override && ` · ${t('settings.privacyOverridden')}`}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">{t('settings.privacyNotResearched')}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p className="text-[11px] leading-relaxed text-muted-foreground">{t('settings.privacyDisclaimer')}</p>
+      </div>
+    </>
+  )
+}
+
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -676,7 +854,9 @@ export function SettingsDialog({
   const [section, setSection] = useState<SectionId>('general')
   const state = useCompressionSettings(open)
   const { config, busy, error, save } = state
-  const compressionSection = section !== 'general'
+  // The compression, advanced and preview sections share one loaded config
+  // and the Save footer; General and Privacy save each change as it is made.
+  const compressionSection = section === 'compression' || section === 'advanced' || section === 'preview'
   const loading = compressionSection && !config && busy === 'load'
 
   return (
@@ -724,6 +904,7 @@ export function SettingsDialog({
           {/* min-height keeps the popup from resizing as sections are switched. */}
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:min-h-[27rem] sm:px-6 sm:py-6">
             {section === 'general' && <GeneralSection open={open} />}
+            {section === 'privacy' && <PrivacySection open={open} />}
             {loading && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />

@@ -2,7 +2,8 @@ import { createHash } from 'crypto';
 import type { ChatMessage, ChatContent } from '@freellmapi/shared/types.js';
 import { getSetting, setSetting } from '../db/index.js';
 import { setRequestRoutingStrategy } from '../lib/client-context.js';
-import { isClairic, DecisionError, listDecisionModels, runDecision } from './decision.js';
+import { isClairic, DecisionError, listDecisionModels, runDecision, DECISION_PLATFORMS } from './decision.js';
+import { privatePlatformPredicate } from './data-policy.js';
 import { getRoutingStrategy } from './router.js';
 import type { PresetStrategy } from './scoring.js';
 
@@ -168,13 +169,38 @@ function topProbability(answer: unknown, chosen: string): number | undefined {
   return typeof p === 'number' && Number.isFinite(p) ? p : undefined;
 }
 
+/**
+ * Which decision providers an `auto_free` request may show its text to. The
+ * decision call sends up to USER_CHARS of the conversation to that provider,
+ * so it is held to the same data-policy bar as the chat route. `usable: false`
+ * when the configured decision model cannot be used at all (a pinned model on
+ * a non-compliant platform): the request then routes as Balanced without any
+ * decision call.
+ */
+function privateDecisionScope(model: string): { usable: false } | { usable: true; skipPlatforms?: ReadonlySet<string> } {
+  const allowed = privatePlatformPredicate();
+  if (model !== 'auto') {
+    const platforms = listDecisionModels().filter(m => m.modelId === model).map(m => m.platform);
+    return platforms.length > 0 && platforms.every(allowed) ? { usable: true } : { usable: false };
+  }
+  const skipPlatforms = new Set([...DECISION_PLATFORMS].filter(p => !allowed(p)));
+  for (const p of AUTO_SKIP_PLATFORMS) skipPlatforms.add(p);
+  return { usable: true, skipPlatforms };
+}
+
 /** Ask the decision model which preset fits this request. Never throws: every
  *  failure is a Balanced pick with the reason in `source`. */
-export async function chooseRoutingPreset(messages: readonly ChatMessage[], signal?: AbortSignal): Promise<DecisionPick> {
+export async function chooseRoutingPreset(messages: readonly ChatMessage[], signal?: AbortSignal, privateOnly = false): Promise<DecisionPick> {
   const state = decisionStateFor(messages);
   if (!state) return { strategy: 'balanced', source: 'unavailable' };
 
   const settings = getDecisionRoutingSettings();
+  let skipPlatforms: ReadonlySet<string> | undefined = settings.model === 'auto' ? AUTO_SKIP_PLATFORMS : undefined;
+  if (privateOnly) {
+    const scope = privateDecisionScope(settings.model);
+    if (!scope.usable) return { strategy: 'balanced', source: 'unavailable' };
+    skipPlatforms = scope.skipPlatforms;
+  }
   // minProbability is part of the key: a pick cached under one threshold must
   // not answer a request judged under another (a low_confidence Balanced held
   // for the TTL would silently undo a threshold lowering — the whole point of
@@ -193,7 +219,7 @@ export async function chooseRoutingPreset(messages: readonly ChatMessage[], sign
         model: settings.model,
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
         clientAgent: ROUTER_CLIENT,
-        skipPlatforms: settings.model === 'auto' ? AUTO_SKIP_PLATFORMS : undefined,
+        skipPlatforms,
       },
     );
     const answer = out.answers.strategy as { choice?: unknown } | undefined;
@@ -223,14 +249,14 @@ export async function chooseRoutingPreset(messages: readonly ChatMessage[], sign
  */
 export async function applyDecisionRouting(
   messages: readonly ChatMessage[],
-  opts: { pinned?: boolean; preset?: PresetStrategy; signal?: AbortSignal } = {},
+  opts: { pinned?: boolean; preset?: PresetStrategy; signal?: AbortSignal; privateOnly?: boolean } = {},
 ): Promise<DecisionPick | null> {
   // A request that named an `auto:<axis>` alias already picked its preset
   // (#1628): don't spend a decision call on it — the alias's axis routes the
   // request whatever the decision model would have said, and the pick would
   // only misreport it in X-FreeLLM-Routing-Strategy.
   if (getRoutingStrategy() !== 'decision' || opts.pinned || opts.preset) return null;
-  const pick = await chooseRoutingPreset(messages, opts.signal);
+  const pick = await chooseRoutingPreset(messages, opts.signal, opts.privateOnly === true);
   setRequestRoutingStrategy(pick.strategy);
   record(pick);
   return pick;

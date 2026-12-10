@@ -43,11 +43,13 @@ import { enforceJsonContent } from '../lib/structured-output.js';
 import type { Platform } from '@freellmapi/shared/types.js';
 import { inferQuotaPoolKey, type QuotaObservationContext } from '../services/provider-quota.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
-import { advertisedContextWindow, autoMaxContextWindow, buildModelListing, readyNowFilter, servableContextWindow, wantsReadyOnlyListing, type NormalizedModel } from '../services/model-listing.js';
+import { advertisedContextWindow, autoMaxContextWindow, buildModelListing, privateAutoListing, readyNowFilter, servableContextWindow, wantsReadyOnlyListing, type NormalizedModel } from '../services/model-listing.js';
 import { buildCodexCatalog } from '../services/codex-catalog.js';
 import { claudeFamilyDiscoveryEntries, resolveListedClaudeAlias } from '../services/anthropic-map.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { applyDecisionRouting, routingStrategyHeader } from '../services/routing-decision.js';
+import { applyPrivacyGuard } from '../services/data-policy.js';
+import { AUTO_MODEL_ID, AUTO_FREE_MODEL_ID, isAutoModel } from '../lib/auto-model.js';
 import { startStreamKeepalive, streamKeepaliveMs } from '../lib/stream-keepalive.js';
 
 export const proxyRouter = Router();
@@ -56,13 +58,7 @@ export const proxyRouter = Router();
 // on every request, but freellmapi's whole point is to pick the model itself.
 // Requesting this id means "let the router decide" — identical to omitting
 // `model` entirely.
-const AUTO_MODEL_ID = 'auto';
-
-function isAutoModel(modelId: string | undefined): boolean {
-  if (!modelId) return true;
-  const lower = modelId.toLowerCase();
-  return lower === AUTO_MODEL_ID || lower.startsWith(`${AUTO_MODEL_ID}:`);
-}
+// `auto` detection (incl. `auto_free`) lives in lib/auto-model.ts.
 
 // timingSafeStringEqual moved to lib/system-prompt.ts (resolveAuth needs it
 // and importing it back from this route would be a cycle). Re-exported here
@@ -560,9 +556,29 @@ function buildCatalogEntries(filters: {
     unavailable_reason: autoContextWindow != null ? null : 'no_models',
   };
 
+  // `auto_free`: `auto` restricted to providers whose data policy says they
+  // do not train on (or, at the strict level, keep) API data. Listed only when
+  // that private pool has a usable model, so a client never discovers an id
+  // that can only answer 400.
+  const privateAuto = privateAutoListing(readyNow);
+  const autoFreeEntry = privateAuto
+    ? [{
+      id: AUTO_FREE_MODEL_ID,
+      object: 'model',
+      created: 0,
+      owned_by: 'freellmapi',
+      name: 'Auto Free (router picks among providers that do not train on your data)',
+      context_window: privateAuto.contextWindow,
+      context_length: privateAuto.contextWindow,
+      available: true,
+      unavailable_reason: null,
+    }]
+    : [];
+
   return [
     // `auto` and `fusion` both route over the active chain.
     ...(chainReady(AUTO_MODEL_ID) ? [autoEntry, fusionEntry] : []),
+    ...autoFreeEntry,
     ...claudeFamilyEntries,
     ...profileRows.filter(p => chainReady(`auto:${p.name.toLowerCase()}`)).map(p => {
       const ctx = advertisedContextWindow(servableContextWindow(JSON.parse(p.ctxs ?? '[]') as (number | null)[]));
@@ -1605,6 +1621,8 @@ proxyRouter.post('/completions', async (req: Request, res: Response) => {
 
   const pinnedModelId = requestedModel && !isAutoModel(requestedModel) ? requestedModel : null;
   const state = newFallbackState();
+  // auto_free: no path may leave the private pool (services/data-policy.ts).
+  applyPrivacyGuard(state, resolvedChain);
   state.estimatedTotalTokens = estimatedTotal;
   const attemptLog: AttemptRecord[] = [];
   // Client-disconnect fan-out: the flag stops the loop before the NEXT
@@ -2622,6 +2640,8 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // context-handoff injection, group/unified-chain routing, and the OpenAI
   // stream turn-integrity framing.
   const state = newFallbackState();
+  // auto_free: no path may leave the private pool (services/data-policy.ts).
+  applyPrivacyGuard(state, resolvedChain);
   // Lets the failover loop learn which models reject tool calls (#1230).
   state.wantsTools = wantsTools;
   state.estimatedTotalTokens = estimatedTotal;
@@ -2637,7 +2657,7 @@ proxyRouter.post('/chat/completions', async (req: Request, res: Response) => {
   // model picks which preset (Smartest / Fastest / Balanced / Most reliable)
   // this turn routes with. Skipped when the client pinned a model or the
   // conversation is sticky to one. Any doubt routes as Balanced.
-  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, signal: clientAbort.signal });
+  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, privateOnly: resolvedChain?.privateOnly, signal: clientAbort.signal });
   if (routingPick && !res.headersSent) res.setHeader('X-FreeLLM-Routing-Strategy', routingStrategyHeader(routingPick));
 
   await runFallbackLoop({

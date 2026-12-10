@@ -282,3 +282,50 @@ describe('decision routing status (setup guide)', () => {
     expect(getDecisionRoutingStatus()).toMatchObject({ ready: true, hasModels: true, keyPlatforms: ['beatapi'] });
   });
 });
+
+// auto_free: the decision call shows part of the conversation to a decision
+// provider, so it is held to the same data-policy bar as the chat route
+// (services/data-policy.ts). Cloudflare is zero-retention; OpenRouter is not
+// guaranteed (its upstreams vary) and must never see a private request.
+describe('decision routing under auto_free', () => {
+  beforeEach(() => {
+    process.env.ENCRYPTION_KEY = '0'.repeat(64);
+    initDb(':memory:');
+    seedDecisionModels();
+    clearAllCooldowns(Number.MAX_SAFE_INTEGER);
+    resetDecisionRoutingCache();
+    setRoutingStrategy('decision');
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('asks a compliant decision provider', async () => {
+    addKey('cloudflare', 'acct:token');
+    const fn = mockFetch(() => cloudflareAnswer('smartest', 0.9));
+    const pick = await inRequest(() => applyDecisionRouting(HARD, { privateOnly: true }));
+    expect(pick?.source).toBe('decision');
+    expect(fn).toHaveBeenCalled();
+  });
+
+  it('never sends the conversation to a non-compliant decision provider', async () => {
+    addKey('openrouter');
+    const fn = mockFetch(() => new Response('{}', { status: 200 }));
+    const pick = await inRequest(() => applyDecisionRouting(HARD, { privateOnly: true }));
+    expect(pick?.strategy).toBe('balanced');
+    expect(pick?.source).toBe('unavailable');
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('skips a pinned decision model on a non-compliant platform', async () => {
+    addKey('openrouter');
+    addKey('cloudflare', 'acct:token');
+    setDecisionRoutingSettings({ model: 'inception/mercury-decide:free' });
+    const fn = mockFetch(() => cloudflareAnswer('smartest', 0.9));
+    const pick = await inRequest(() => applyDecisionRouting(HARD, { privateOnly: true }));
+    expect(pick).toEqual({ strategy: 'balanced', source: 'unavailable' });
+    expect(fn).not.toHaveBeenCalled();
+  });
+});

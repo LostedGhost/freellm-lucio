@@ -150,6 +150,7 @@ Based on public documentation, July 2026 — corrections welcome.
 - **Tool calling & structured outputs** — OpenAI-style `tools` round-trip across providers (plain-text tool calls are rescued into real `tool_calls`), plus `response_format`, `seed`, `logprobs`, penalties, and the rest of the sampling params passed through per provider.
 - **Smart routing, six strategies** — live per-model speed/capability/reliability scores rank your chain; automatic fallover retries the next model on 429/5xx with cooldowns and key rotation. [Routing in detail →](docs/en/architecture/00-high-level-index.md#how-it-works)
 - **Unified models & profiles** — the same model on several providers collapses into one entry with strict in-group failover; named fallback-chain profiles (a coding chain, a vision chain) switch from the dashboard or per request via `auto:<profile>`, and custom chains can be renamed in place from the chain manager.
+- **Private routing (`auto_free`)** — send `model: "auto_free"` and the router only uses providers whose reviewed data policy says they do not train on your API traffic (optionally: do not retain it at all). Unreviewed providers and custom endpoints stay out until you mark them; failover, sticky sessions and decision routing never leave the private pool. Verdicts, sources and overrides live in Settings → Privacy. [Details →](docs/en/api/01-rest-api.md#private-routing-auto_free)
 - **Per-key rate tracking** — RPM/RPD/TPM/TPD counters per `(platform, model, key)` that learn providers' reported ceilings, so routing always stays under every cap.
 - **Self-updating model catalog** — the router syncs a signed catalog from freellmapi.co twice a day: new models, quota changes, and provider quirk fixes land automatically. Free installs track the monthly snapshot, which each model joins 30 days after it lands in the live feed; premium routers get it same-day. [Premium →](#premium-live-catalog)
 - **Sticky sessions & context handoff** — conversations stay on one model for 30 minutes; an optional compact handoff note keeps the thread coherent when a mid-chat switch does happen. [Details →](docs/en/clients/01-agent-clients.md#context-handoff)
@@ -299,7 +300,7 @@ client = OpenAI(
 )
 
 response = client.chat.completions.with_raw_response.create(
-    model="auto",  # let the router pick; or "auto:fast", "auto:smart", a profile, or a model id
+    model="auto",  # let the router pick; or "auto:fast", "auto:smart", "auto_free" (no-training providers only), a profile, or a model id
     messages=[{"role": "user", "content": "Summarise the fall of Rome in one sentence."}],
 )
 completion = response.parse()

@@ -32,11 +32,13 @@ import { applyTokenBudget, tokenBudgetMessage } from '../lib/guardrails.js';
 import { resolveAnthropicModel, classifyClaudeFamily, claudeFamilyDiscoveryEntries } from '../services/anthropic-map.js';
 import { isUnifyEnabled, getModelGroups, resolveRequestedIdForDispatch } from '../services/model-groups.js';
 import type { ReasoningEffort } from '../lib/sampling-params.js';
-import { buildModelListing, readyNowFilter, wantsReadyOnlyListing } from '../services/model-listing.js';
+import { buildModelListing, privateAutoListing, readyNowFilter, wantsReadyOnlyListing } from '../services/model-listing.js';
 import { compressRequest, formatCompressionHeader } from '../services/compression/pipeline.js';
 import { normalizeMessageImages } from '../lib/image-normalize.js';
 import { maybeServeAnthropicWebSearch, serverToolUseToText, webSearchResultToText } from '../lib/anthropic-web-search.js';
 import { applyDecisionRouting, routingStrategyHeader } from '../services/routing-decision.js';
+import { applyPrivacyGuard } from '../services/data-policy.js';
+import { AUTO_FREE_MODEL_ID, isAutoModel } from '../lib/auto-model.js';
 
 // Anthropic-compatible Messages API (`POST /v1/messages`). This is a thin
 // translation layer over the SAME router/fallback/analytics machinery the
@@ -52,13 +54,7 @@ import { applyDecisionRouting, routingStrategyHeader } from '../services/routing
 // (already handled by extractApiToken) as well as a bearer token.
 export const anthropicRouter = Router();
 
-const AUTO_MODEL_ID = 'auto';
-
-function isAutoModel(modelId: string | undefined): boolean {
-  if (!modelId) return true;
-  const lower = modelId.toLowerCase();
-  return lower === AUTO_MODEL_ID || lower.startsWith(`${AUTO_MODEL_ID}:`);
-}
+// `auto` detection (incl. `auto_free`) lives in lib/auto-model.ts.
 
 const MAX_RETRIES = 20;
 // Anthropic requires `max_tokens`; mirror the OpenAI route's routing-budget
@@ -837,6 +833,8 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   // when every provider rejected the request, not always a 429), and applies the
   // inline tool-call dialect rescue that the OpenAI/Responses surfaces carry.
   const state = newFallbackState();
+  // auto_free: no path may leave the private pool (services/data-policy.ts).
+  applyPrivacyGuard(state, resolvedChain);
   // Lets the failover loop learn which models reject tool calls (#1230).
   state.wantsTools = wantsTools;
   state.estimatedTotalTokens = estimatedTotal;
@@ -866,7 +864,7 @@ export async function handleMessages(req: Request, res: Response): Promise<void>
   // model picks which preset (Smartest / Fastest / Balanced / Most reliable)
   // this turn routes with. Skipped when the client pinned a model or the
   // conversation is sticky to one. Any doubt routes as Balanced.
-  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, signal: clientAbort.signal });
+  const routingPick = await applyDecisionRouting(messages, { pinned: pinnedModelId != null || preferredModel != null, preset: resolvedChain?.strategyOverride, privateOnly: resolvedChain?.privateOnly, signal: clientAbort.signal });
   if (routingPick && !res.headersSent) res.setHeader('X-FreeLLM-Routing-Strategy', routingStrategyHeader(routingPick));
 
   await runFallbackLoop({
@@ -1516,6 +1514,10 @@ anthropicRouter.get('/models', (req: Request, res: Response, next: NextFunction)
   const data = [
     ...(autoListed
       ? [{ type: 'model' as const, id: 'auto', display_name: 'Auto (router picks the best available model)', created_at: MODEL_CREATED_AT }]
+      : []),
+    // auto_free: listed only while its private pool can serve (data-policy.ts).
+    ...(privateAutoListing(readyNow)
+      ? [{ type: 'model' as const, id: AUTO_FREE_MODEL_ID, display_name: 'Auto Free (providers that do not train on your data)', created_at: MODEL_CREATED_AT }]
       : []),
     // Only when something can actually serve them: advertising a Sonnet slot
     // backed by an empty pool would trade "0 models" for a model that 503s.
