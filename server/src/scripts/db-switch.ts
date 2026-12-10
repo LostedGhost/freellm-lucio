@@ -141,9 +141,14 @@ async function ensureDatabase(serverUrl: URL, db: string): Promise<'created' | '
       await admin.query(`CREATE DATABASE "${db}"`);
     } catch (err) {
       const msg = (err as Error).message;
+      // Most often the user may not create databases but owns the one named
+      // in the URL: storing the single snapshot table there is fine.
+      const reuse = urlDb && urlDb !== db
+        ? `relancez avec --db ${urlDb} pour utiliser la base de l'URL, ou `
+        : '';
       throw new Error(
         `Création de la base "${db}" refusée : ${msg}\n` +
-        `  → l'utilisateur doit avoir le droit CREATEDB, ou créez la base vous-même puis relancez avec --db ${db}`,
+        `  → ${reuse}faites créer la base par un administrateur (CREATE DATABASE ${db} OWNER <utilisateur>;) puis relancez`,
       );
     }
     return 'created';
