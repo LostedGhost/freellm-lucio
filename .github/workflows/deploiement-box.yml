@@ -1,0 +1,36 @@
+# Déploie ce dépôt sur le conteneur « box » (voir LostedGhost/drea : deploiement/box/README.md).
+# Le serveur récupère main, construit, applique les migrations, redémarre et vérifie la santé,
+# avec retour automatique au commit précédent en cas d'échec.
+name: Déploiement box
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploiement-box
+  cancel-in-progress: false
+
+jobs:
+  deployer:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Accès SSH (empreinte du serveur vérifiée)
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.BOX_SSH_KEY }}" > ~/.ssh/box && chmod 600 ~/.ssh/box
+          echo "${{ secrets.BOX_HOTE_CONNU }}" > ~/.ssh/known_hosts
+          printf 'Host box\n  HostName 77.216.168.248\n  Port 2222\n  User invite\n  IdentityFile ~/.ssh/box\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' > ~/.ssh/config
+      - name: Déployer
+        run: ssh box "/data/bin/deployer.sh freellm ${{ github.event.workflow_run.head_sha || github.sha }}"
+      - name: État du conteneur
+        if: always()
+        run: ssh box /data/bin/etat.sh
